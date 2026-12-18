@@ -580,7 +580,9 @@ class DoctorChangesTest(unittest.TestCase):
             mock.patch("shutil.which", return_value="/usr/local/bin/agy-at-home-inbox"),
             mock.patch.object(doctor, "_browser_binary", return_value="/usr/bin/chromium"),
             mock.patch.object(doctor, "_browser_profile", return_value=Path("/tmp/no-profile")),
-            mock.patch.dict(os.environ, {"NO_COLOR": "1", "DISPLAY": ":0"}, clear=False),
+            # A real install's setup.json (say, a Tailscale tunnel) must not change the result.
+            mock.patch.dict(os.environ, {"NO_COLOR": "1", "DISPLAY": ":0",
+                                         "XDG_CONFIG_HOME": tempfile.mkdtemp()}, clear=False),
             redirect_stdout(out),
         ):
             rc = doctor.doctor(live=False)
