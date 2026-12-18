@@ -643,8 +643,33 @@ def _dismiss_upgrade_modal(br: Browser, not_now_ref: str | None = None) -> None:
     br.run("wait", "400", check=False)
 
 
-def _select_mode(br: Browser, want: str, alias: str | None = None) -> tuple[bool, str, bool]:
-    """Select `want` in the mode picker. Returns (matched, final_mode, asked_upgrade)."""
+MODE_SETTLE_SECONDS = 1.5   # how long a picked mode must stay before we trust it
+
+
+def _select_mode(br: Browser, want: str, alias: str | None = None, attempts: int = 3) -> tuple[bool, str, bool]:
+    """Select `want` in the mode picker and check that it stays. After two quick changes, Gemini
+    sometimes applies the earlier one late and the picker flips back (Auto, then "Hydrogen" again),
+    so a mode that doesn't hold for MODE_SETTLE_SECONDS is picked again.
+    Returns (matched, final_mode, asked_upgrade)."""
+    result = (False, "", False)
+    for _ in range(max(1, attempts)):
+        result = _select_mode_once(br, want, alias)
+        ok, picked, asked_upgrade = result
+        if not ok or asked_upgrade:
+            if asked_upgrade:
+                return result
+            continue
+        time.sleep(MODE_SETTLE_SECONDS)
+        now = _read_picker_mode(br.run("snapshot", "-i", check=False))
+        if not now or now == picked:
+            return result
+        log(f'the mode picker changed back to "{now}"; picking "{want}" again')
+        result = (False, now, False)
+    return result
+
+
+def _select_mode_once(br: Browser, want: str, alias: str | None = None) -> tuple[bool, str, bool]:
+    """One try at selecting `want` in the mode picker. Returns (matched, final_mode, asked_upgrade)."""
     br.ref(r'button "Open mode picker')
     snap = br.run("snapshot", "-i")
     current = _read_picker_mode(snap)
@@ -670,7 +695,7 @@ def _select_mode(br: Browser, want: str, alias: str | None = None) -> tuple[bool
         return False, current, False
     br.run("wait", "600")
 
-    for i in range(8):
+    for i in range(12):
         snap = br.run("snapshot", "-i")
         dlg = _visible_dialog(br)
         is_upgrade, not_now_ref = _detect_upgrade_modal(snap, dlg)
@@ -683,7 +708,7 @@ def _select_mode(br: Browser, want: str, alias: str | None = None) -> tuple[bool
         # The label updates a moment after the menu closes: keep polling until it matches.
         if not menu_open and picked and _mode_matches(picked, want, alias):
             return True, picked, False
-        if i < 7:
+        if i < 11:
             time.sleep(0.5)
 
     picked = _read_picker_mode(snap)
