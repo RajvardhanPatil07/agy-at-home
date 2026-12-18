@@ -3,7 +3,6 @@
 import os
 import re
 import shlex
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -263,33 +262,32 @@ def to_host_path(path: str) -> str:
 
 
 def server_install() -> dict:
-    """Locate the MCP server through its systemd user unit: folder, env file, settings.
+    """Locate the MCP server through its service (systemd user unit or launchd agent): folder,
+    env file, settings.
 
     AGY_AT_HOME_SERVER_UNIT names the unit (default agy-at-home-server);
     AGY_AT_HOME_SERVER_DIR and AGY_AT_HOME_SERVER_ENV override the folder and env file.
     """
+    from agy_at_home import services
+
     unit = os.environ.get("AGY_AT_HOME_SERVER_UNIT", "agy-at-home-server")
     info: dict = {"unit": unit, "unit_found": False, "dir": None, "env_file": None}
     unit_env: dict[str, str] = {}
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "show", unit, "-p", "LoadState",
-             "-p", "WorkingDirectory", "-p", "EnvironmentFiles", "-p", "Environment"],
-            capture_output=True, text=True, timeout=5,
-        )
-        props = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
-        if props.get("LoadState") == "loaded":
-            info["unit_found"] = True
-            info["dir"] = props.get("WorkingDirectory") or None
-            if props.get("EnvironmentFiles"):
-                info["env_file"] = props["EnvironmentFiles"].split()[0].lstrip("-")
-            # Settings written into the unit itself (Environment=), as older installs did
-            for item in shlex.split(props.get("Environment", "")):
-                key, sep, value = item.partition("=")
-                if sep:
-                    unit_env[key] = value
-    except (OSError, subprocess.SubprocessError):
-        pass
+    props = services.show(unit)
+    if props.get("LoadState") == "loaded":
+        info["unit_found"] = True
+        info["dir"] = props.get("WorkingDirectory") or None
+        if props.get("EnvironmentFiles"):
+            info["env_file"] = props["EnvironmentFiles"].split()[0].lstrip("-")
+        # Settings written into the unit itself (Environment=), as older installs did
+        try:
+            items = shlex.split(props.get("Environment", ""))
+        except ValueError:
+            items = []
+        for item in items:
+            key, sep, value = item.partition("=")
+            if sep:
+                unit_env[key] = value
     if os.environ.get("AGY_AT_HOME_SERVER_DIR"):
         info["dir"] = os.path.expanduser(os.environ["AGY_AT_HOME_SERVER_DIR"])
     if os.environ.get("AGY_AT_HOME_SERVER_ENV"):

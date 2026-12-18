@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -185,7 +186,8 @@ def show(unit: str) -> dict[str, str]:
             "MainPID": (fields or {}).get("pid", "0"),
             "WorkingDirectory": str(data.get("WorkingDirectory") or ""),
             "EnvironmentFiles": str(env.get("AGY_AT_HOME_ENV_FILE") or ""),
-            "Environment": " ".join(f"{k}={v}" for k, v in env.items() if k != "AGY_AT_HOME_ENV_FILE"),
+            "Environment": " ".join(shlex.quote(f"{k}={v}") for k, v in env.items()
+                                    if k != "AGY_AT_HOME_ENV_FILE"),
         }
         return props
     r = _run(["systemctl", "--user", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID",
