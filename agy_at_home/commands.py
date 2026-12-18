@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from agy_at_home import VERSION, config, doctor, setup, system
+from agy_at_home import VERSION, config, doctor, hostos, setup, system
 
 
 # ---------------------------------------------------------------- helpers
@@ -46,9 +46,6 @@ def _cdp_info(port: str | None = None) -> tuple[bool, str]:
     return True, name
 
 
-_PROC_ROOT = Path("/proc")
-
-
 def _find_bridge_browser_pids(profile: Path, cdp_port: str) -> list[int]:
     """Return PIDs of running browser processes launched with our profile dir and CDP port."""
     targets = {str(profile).rstrip("/")}
@@ -59,31 +56,16 @@ def _find_bridge_browser_pids(profile: Path, cdp_port: str) -> list[int]:
     port_flag = f"--remote-debugging-port={cdp_port}"
     me = os.getpid()
     pids: list[int] = []
-    proc_root = _PROC_ROOT
-    if not proc_root.is_dir():
-        return pids
-    try:
-        entries = list(proc_root.iterdir())
-    except OSError:
-        return pids
-    for entry in entries:
-        if not entry.name.isdigit():
-            continue
-        pid = int(entry.name)
+    for pid in hostos.list_pids():
         if pid == me:
             continue
-        try:
-            raw = (entry / "cmdline").read_bytes()
-        except OSError:
-            continue
-        if not raw:
-            continue
-        args = [a.decode("utf-8", errors="replace") for a in raw.split(b"\x00") if a]
+        args = hostos.process_args(pid)
         if not args:
             continue
         # Chrome, Brave and other Chromium browsers rewrite their process title, so /proc/<pid>/cmdline
-        # is often one space-joined string rather than NUL-separated arguments. Match the flags in the
-        # joined line (with a space or the end after each value) so both forms work.
+        # is often one space-joined string rather than NUL-separated arguments, and macOS `ps` only
+        # ever gives the joined line. Match the flags in the joined line (with a space or the end
+        # after each value) so both forms work.
         line = " " + " ".join(args) + " "
         has_port = f" {port_flag} " in line or f" --remote-debugging-port {cdp_port} " in line
         if not has_port:
@@ -208,10 +190,9 @@ def _running_browser_exe(pids: list[int]) -> str | None:
     """The executable the running bridge browser was started from (Brave reports itself as
     "Chrome" over CDP, so the process is the only reliable way to tell)."""
     for pid in pids:
-        try:
-            return os.path.realpath(f"/proc/{pid}/exe")
-        except OSError:
-            continue
+        exe = hostos.process_exe(pid)
+        if exe:
+            return exe
     return None
 
 

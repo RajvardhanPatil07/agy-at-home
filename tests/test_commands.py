@@ -186,34 +186,40 @@ class StatusCommandTest(unittest.TestCase):
 
 
 class FindBrowserPidsTest(unittest.TestCase):
-    """Chromium browsers rewrite /proc/<pid>/cmdline into one space-joined string."""
+    """Chromium browsers rewrite /proc/<pid>/cmdline into one space-joined string, and macOS `ps`
+    only gives the joined line."""
 
-    def _proc(self, entries: dict[str, bytes]) -> Path:
-        root = Path(tempfile.mkdtemp())
-        for pid, raw in entries.items():
-            (root / pid).mkdir()
-            (root / pid / "cmdline").write_bytes(raw)
-        return root
+    def _find(self, entries: dict[int, list[str]], prof: str) -> list[int]:
+        with mock.patch.object(commands.hostos, "list_pids", return_value=sorted(entries)), \
+                mock.patch.object(commands.hostos, "process_args", side_effect=lambda pid: entries.get(pid)):
+            return commands._find_bridge_browser_pids(Path(prof), "9226")
 
     def test_matches_nul_separated_and_rewritten_cmdlines(self) -> None:
         prof = "/home/u/.config/agy-at-home/browser-profile"
-        root = self._proc({
+        entries = {
             # NUL-separated arguments (as launched)
-            "101": b"\x00".join([b"/usr/bin/brave", f"--user-data-dir={prof}".encode(),
-                                 b"--remote-debugging-port=9226"]) + b"\x00",
-            # Chrome's rewritten title: one string with spaces, often with trailing padding
-            "102": f"/opt/google/chrome/chrome --user-data-dir={prof} --profile-directory=Default "
-                   f"--remote-debugging-port=9226 --headless=new".encode() + b"\x00\x00",
+            101: ["/usr/bin/brave", f"--user-data-dir={prof}", "--remote-debugging-port=9226"],
+            # Chrome's rewritten title: one string with spaces
+            102: [f"/opt/google/chrome/chrome --user-data-dir={prof} --profile-directory=Default "
+                  f"--remote-debugging-port=9226 --headless=new"],
             # same profile, other port: someone else's browser
-            "103": f"/opt/google/chrome/chrome --user-data-dir={prof} --remote-debugging-port=9333".encode(),
+            103: [f"/opt/google/chrome/chrome --user-data-dir={prof} --remote-debugging-port=9333"],
             # a profile that only starts with ours
-            "104": f"/opt/google/chrome/chrome --user-data-dir={prof}-2 --remote-debugging-port=9226".encode(),
+            104: [f"/opt/google/chrome/chrome --user-data-dir={prof}-2 --remote-debugging-port=9226"],
             # renderer child: has the profile but not the port flag
-            "105": f"/opt/google/chrome/chrome --type=renderer --user-data-dir={prof}".encode(),
-        })
-        with mock.patch.object(commands, "_PROC_ROOT", root):
-            pids = commands._find_bridge_browser_pids(Path(prof), "9226")
-        self.assertEqual(pids, [101, 102])
+            105: [f"/opt/google/chrome/chrome --type=renderer --user-data-dir={prof}"],
+        }
+        self.assertEqual(self._find(entries, prof), [101, 102])
+
+    def test_matches_macos_ps_lines(self) -> None:
+        prof = "/Users/u/.config/agy-at-home/browser-profile"
+        exe = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+        entries = {
+            201: [f"{exe} --remote-debugging-port=9226 --user-data-dir={prof} --no-first-run"],
+            202: [f"{exe} Helper (Renderer).app --type=renderer --user-data-dir={prof}"],
+            203: None,   # exited while we looked
+        }
+        self.assertEqual(self._find(entries, prof), [201])
 
 
 class SameBrowserTest(unittest.TestCase):
