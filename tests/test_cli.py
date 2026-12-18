@@ -44,7 +44,7 @@ FAKE_BRIDGE = textwrap.dedent("""\
 
 class CLITest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()   # macOS: /var is a symlink to /private/var
         self.proj = self.tmp / "proj"
         self.proj.mkdir()
         fake = self.tmp / "fake-bridge"
