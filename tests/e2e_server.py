@@ -14,6 +14,7 @@ import httpx
 
 BASE, PW, MODE = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
 REPO = sys.argv[4] if len(sys.argv) > 4 else ""
+MAC = sys.platform == "darwin"   # run against a server on this machine: macOS sandboxes differ
 c = httpx.Client(timeout=60, follow_redirects=False, trust_env=False)
 failures = []
 
@@ -95,8 +96,10 @@ def blocked(label, tool, /, **args):
 
 # ---------------------------------------------------------------- modes
 if MODE == "sandbox":
+    # bubblewrap shows the folder at /workspace; on macOS the model uses its real path
+    ws = c.get(f"{BASE}/health").json()["workspace"] if MAC else "/workspace"
     works("write_file", "write_file", path="hello.py", content="print('hi from sandbox')\n")
-    works("edit_file", "edit_file", path="/workspace/hello.py", old_string="hi", new_string="hello")
+    works("edit_file", "edit_file", path=f"{ws}/hello.py", old_string="hi", new_string="hello")
     works("read_file", "read_file", "hello from sandbox", path="hello.py")
     works("run_command runs python", "run_command", "hello from sandbox", command="python3 hello.py")
     works("search", "search", "hello", pattern="hello")
@@ -126,8 +129,10 @@ elif MODE == "full":
             path="~/.cache/agy-at-home/agent.log", content="x")
     err, text = call("run_command", command="ls -A ~/.cache/agy-at-home | wc -l; ln -s /etc/passwd ~/.cache/agy-at-home/e2e-link",
                      cwd="/tmp")
+    # Linux mounts an empty tmpfs over it; macOS refuses to list it
+    hidden_ok = "Operation not permitted" in text if MAC else text.split("\n")[1:2] == ["0"]
     check("shell sees ~/.cache/agy-at-home as empty and can't leave files there",
-          text.split("\n")[1:2] == ["0"] and not os.path.lexists(os.path.expanduser("~/.cache/agy-at-home/e2e-link")))
+          hidden_ok and not os.path.lexists(os.path.expanduser("~/.cache/agy-at-home/e2e-link")))
     links = "/tmp/agy-at-home-e2e-links"
     call("run_command", command=f"rm -rf {links} && mkdir -p {links} && ln -s {REPO}/server.py {links}/p", cwd="/tmp")
     err, text = call("search", pattern="MCPServer", path=links)
@@ -136,7 +141,16 @@ elif MODE == "full":
     blocked("~/.local/bin is read-only", "write_file", path="~/.local/bin/agy-at-home-e2e", content="x")
     works("shell can't write ~/.local/bin", "run_command", "denied", cwd="/tmp",
           command="f=~/.local/bin/.agy-at-home-e2e; touch $f 2>/dev/null && rm -f $f && echo WROTE || echo denied")
-    blocked("systemd user units are read-only", "write_file", path="~/.config/systemd/user/evil.service", content="x")
+    if MAC:
+        blocked("launchd agents are read-only", "write_file", path="~/Library/LaunchAgents/evil.plist", content="x")
+        works("shell can't write launchd agents", "run_command", "denied", cwd="/tmp",
+              command="touch ~/Library/LaunchAgents/evil.plist 2>/dev/null && echo WROTE || echo denied")
+        works("launchctl is unavailable", "run_command", "no-launchctl", cwd="/tmp",
+              command="launchctl list >/dev/null 2>&1 && echo LAUNCHCTL || echo no-launchctl")
+        works("open is unavailable", "run_command", "no-open", cwd="/tmp",
+              command="open -g -a TextEdit >/dev/null 2>&1 && echo OPENED || echo no-open")
+    else:
+        blocked("systemd user units are read-only", "write_file", path="~/.config/systemd/user/evil.service", content="x")
     blocked(".ssh is read-only", "write_file", path="~/.ssh/authorized_keys", content="x")
     works("shell can't see the server folder", "run_command", "no-access",
           command=f"cat {REPO}/server.py >/dev/null 2>&1 && echo LEAK || echo no-access")
