@@ -30,6 +30,12 @@ EXPECTED_ORDER = (
 
 
 class BrowserBinaryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Linux search (commands on PATH); macOS app bundles are tested in MacBrowserTest.
+        p = mock.patch.object(bridge, "IS_MACOS", False)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_default_search_order_exact(self) -> None:
         self.assertEqual(bridge.BROWSER_CANDIDATES, EXPECTED_ORDER)
         seen: list[str] = []
@@ -91,7 +97,53 @@ class BrowserBinaryTest(unittest.TestCase):
             self.assertIsNone(bridge.browser_binary())
 
 
+class MacBrowserTest(unittest.TestCase):
+    """macOS: browsers are app bundles in /Applications or ~/Applications."""
+
+    def setUp(self) -> None:
+        self.apps = Path(tempfile.mkdtemp())
+        for p in (mock.patch.object(bridge, "IS_MACOS", True),
+                  mock.patch.object(bridge, "_mac_app_dirs", return_value=[self.apps]),
+                  mock.patch("shutil.which", return_value=None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _app(self, name: str, executable: str | None = None) -> str:
+        macos = self.apps / f"{name}.app" / "Contents" / "MacOS"
+        macos.mkdir(parents=True)
+        exe = macos / (executable or name)
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        if executable:
+            import plistlib
+            with open(macos.parent / "Info.plist", "wb") as f:
+                plistlib.dump({"CFBundleExecutable": executable}, f)
+        return str(exe)
+
+    def test_default_order_and_installed_list(self) -> None:
+        brave = self._app("Brave Browser")
+        edge = self._app("Microsoft Edge")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGY_AT_HOME_BROWSER", None)
+            self.assertEqual(bridge.browser_binary(), brave)
+            self.assertEqual(bridge.installed_browsers(), [brave, edge])
+
+    def test_configured_by_app_name_linux_name_or_bundle(self) -> None:
+        brave = self._app("Brave Browser")
+        chrome = self._app("Google Chrome", executable="Google Chrome Canary Shim")
+        for value, want in (("Brave Browser", brave), ("brave-browser", brave), ("google-chrome", chrome),
+                            (str(self.apps / "Google Chrome.app"), chrome), ("vivaldi", None)):
+            with mock.patch.dict(os.environ, {"AGY_AT_HOME_BROWSER": value}):
+                self.assertEqual(bridge.browser_binary(), want, value)
+
+
 class SetupAndDoctorBrowserTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Linux search (commands on PATH); macOS app bundles are tested in MacBrowserTest.
+        p = mock.patch.object(bridge, "IS_MACOS", False)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_setup_check_browser_single_installed(self) -> None:
         available = {"brave-browser": "/usr/bin/brave-browser"}
         with (

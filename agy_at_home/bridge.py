@@ -33,7 +33,10 @@ Settings (environment variables; all optional except the connector name if you r
   AGY_AT_HOME_BROWSER            Chromium-based browser executable (name on PATH or full path;
                                  default: first of google-chrome, google-chrome-stable, chromium,
                                  chromium-browser, brave-browser, brave, microsoft-edge,
-                                 microsoft-edge-stable, vivaldi, vivaldi-stable)
+                                 microsoft-edge-stable, vivaldi, vivaldi-stable; on macOS also an
+                                 app name such as "Brave Browser" or a .app path, and by default the
+                                 first of Google Chrome, Chromium, Brave Browser, Microsoft Edge and
+                                 Vivaldi in /Applications or ~/Applications)
   AGY_AT_HOME_BROWSER_PROFILE    browser user-data dir (default ~/.config/agy-at-home/browser-profile)
   AGY_AT_HOME_BROWSER_ARGS       extra browser flags, space separated
   AGY_AT_HOME_DISPLAY            DISPLAY to give the browser and agent-browser when the shell has
@@ -51,6 +54,7 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
 import re
 import secrets
 import shlex
@@ -164,23 +168,74 @@ BROWSER_CANDIDATES = (
     "vivaldi",
     "vivaldi-stable",
 )
+# macOS keeps browsers as app bundles, not commands on PATH: (app name, other names to accept for
+# AGY_AT_HOME_BROWSER). Searched in /Applications, then ~/Applications.
+IS_MACOS = sys.platform == "darwin"
+MAC_BROWSER_APPS = (
+    ("Google Chrome", ("google-chrome", "google-chrome-stable", "chrome")),
+    ("Chromium", ("chromium", "chromium-browser")),
+    ("Brave Browser", ("brave-browser", "brave")),
+    ("Microsoft Edge", ("microsoft-edge", "microsoft-edge-stable", "edge")),
+    ("Vivaldi", ("vivaldi", "vivaldi-stable")),
+)
+
+
+def _mac_app_executable(app: str) -> str | None:
+    """The executable inside a macOS .app bundle (Contents/MacOS/<CFBundleExecutable>), or None."""
+    bundle = Path(app)
+    if bundle.suffix != ".app" or not bundle.is_dir():
+        return None
+    name = bundle.stem
+    try:
+        with open(bundle / "Contents" / "Info.plist", "rb") as f:
+            name = str(plistlib.load(f).get("CFBundleExecutable") or name)
+    except (OSError, ValueError):
+        pass
+    exe = bundle / "Contents" / "MacOS" / name
+    return str(exe) if os.access(exe, os.X_OK) else None
+
+
+def _mac_app_dirs() -> list[Path]:
+    return [Path("/Applications"), Path.home() / "Applications"]
+
+
+def _mac_find_app(name: str) -> str | None:
+    """A browser by app name ("Brave Browser"), Linux command name ("brave-browser") or .app path."""
+    if name.endswith(".app"):
+        return _mac_app_executable(os.path.expanduser(name))
+    wanted = name.lower()
+    for app, aliases in MAC_BROWSER_APPS:
+        if wanted in (app.lower(), *aliases):
+            name = app
+            break
+    for d in _mac_app_dirs():
+        exe = _mac_app_executable(str(d / f"{name}.app"))
+        if exe:
+            return exe
+    return None
+
+
+def _mac_browsers() -> list[str]:
+    if not IS_MACOS:
+        return []
+    return [exe for app, _ in MAC_BROWSER_APPS if (exe := _mac_find_app(app))]
 
 
 def browser_binary() -> str | None:
     configured = (os.environ.get("AGY_AT_HOME_BROWSER") or "").strip()
     if configured:
-        return shutil.which(os.path.expanduser(configured))
-    return next((p for n in BROWSER_CANDIDATES if (p := shutil.which(n))), None)
+        found = shutil.which(os.path.expanduser(configured))
+        if not found and IS_MACOS:
+            found = _mac_find_app(configured)
+        return found
+    return next((p for n in BROWSER_CANDIDATES if (p := shutil.which(n))), None) or next(iter(_mac_browsers()), None)
 
 
 def installed_browsers() -> list[str]:
     """Return distinct installed Chromium-based browsers in default search order."""
     found: list[str] = []
     seen: set[str] = set()
-    for name in BROWSER_CANDIDATES:
-        path = shutil.which(name)
-        if not path:
-            continue
+    for path in [p for name in BROWSER_CANDIDATES if (p := shutil.which(name))] + _mac_browsers():
         real = os.path.realpath(path)
         if real in seen:
             continue
