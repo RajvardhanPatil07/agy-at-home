@@ -223,11 +223,13 @@ def debug(msg: str) -> None:
 
 
 SANDBOX_PATH = "/workspace"   # where a sandboxed server shows its folder to the model (server.py)
+# macOS has no mount namespaces, so a sandboxed server there shows the model the folder's real path.
+SANDBOX_REAL_PATHS = sys.platform == "darwin"
 _SANDBOX_ROOT: list = []
 
 
 def sandbox_root() -> str | None:
-    """The host folder a sandboxed server exposes as /workspace, or None for a full-access server."""
+    """The host folder a sandboxed server shares with the model, or None for a full-access server."""
     if not _SANDBOX_ROOT:
         env = server_install().get("env", {})
         ws = env.get("WORKSPACE")
@@ -236,26 +238,35 @@ def sandbox_root() -> str | None:
     return _SANDBOX_ROOT[0]
 
 
+def _model_root(root: str) -> str:
+    """How the model names the sandbox folder: /workspace (Linux) or its real path (macOS)."""
+    return root if SANDBOX_REAL_PATHS else SANDBOX_PATH
+
+
 def to_model_path(host: str) -> str | None:
-    """How the model sees a host path: unchanged in full mode, /workspace/... in a sandbox, None if hidden."""
+    """How the model sees a host path: unchanged in full mode, under /workspace in a Linux sandbox,
+    resolved in a macOS sandbox; None if the sandbox hides it."""
     root = sandbox_root()
     if root is None:
         return host
     host = os.path.realpath(host)
+    shown = _model_root(root)
     if host == root:
-        return SANDBOX_PATH
+        return shown
     if host.startswith(root + "/"):
-        return SANDBOX_PATH + host[len(root):]
+        return shown + host[len(root):]
     return None
 
 
 def to_host_path(path: str) -> str:
-    """The host path for a path the model used (/workspace/... or relative in a sandbox)."""
+    """The host path for a path the model used (/workspace/..., the folder's real path, or relative
+    in a sandbox)."""
     root = sandbox_root()
     if root is None:
         return path
-    if path == SANDBOX_PATH or path.startswith(SANDBOX_PATH + "/"):
-        return root + path[len(SANDBOX_PATH):]
+    shown = _model_root(root)
+    if path == shown or path.startswith(shown + "/"):
+        return root + path[len(shown):]
     if not path.startswith("/"):
         return os.path.join(root, path)
     return path
