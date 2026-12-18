@@ -1065,7 +1065,9 @@ def ensure_tailscale_running(
     t_out = TAILSCALE_UP_TIMEOUT if timeout_s is None else timeout_s
     p_int = TAILSCALE_UP_POLL if poll_s is None else poll_s
 
-    if check_daemon and not _tailscaled_active():
+    if check_daemon and hostos.IS_MACOS:
+        _start_tailscale_app(ctx, ts)
+    elif check_daemon and not _tailscaled_active():
         if is_agent and not system.can_sudo_noninteractive():
             raise _AgentPause(
                 EXIT_NEEDS_SUDO,
@@ -1192,6 +1194,10 @@ def _tailscale_operator(ts: str) -> str:
 
 
 def _tailscaled_active() -> bool:
+    """Whether the Tailscale daemon runs: the tailscaled unit on Linux, the app answering its CLI on macOS."""
+    if hostos.IS_MACOS:
+        ts = system.tailscale_binary()
+        return bool(ts) and bool(_tailscale_raw_status(ts)[0])
     sc = shutil.which("systemctl")
     if not sc:
         return False
@@ -1271,7 +1277,60 @@ def _describe_funnel_port(fp: system.FunnelPort) -> str:
     return ", ".join(parts)
 
 
-def _setup_tailscale(ctx: SetupContext, port: int) -> str | None:
+MAC_TAILSCALE_CASK = "tailscale-app"
+
+
+def _start_tailscale_app(ctx: SetupContext | None, ts: str, timeout_s: float = 20.0) -> None:
+    """macOS: the Tailscale app runs the daemon. Open it if its CLI gets no answer, and wait until it
+    does. The first start asks the user to allow Tailscale's VPN configuration, which setup can't do."""
+    if _tailscaled_active():
+        return
+    print("  Starting the Tailscale app ...")
+    subprocess.run(["open", "-g", "-a", "Tailscale"], capture_output=True)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if _tailscaled_active():
+            return
+        time.sleep(1)
+    tell = ("open the Tailscale app (in Applications), allow its VPN configuration if macOS asks, "
+            "and sign in.")
+    if ctx is None or ctx.agent:
+        raise _AgentPause(EXIT_NEEDS_HUMAN, "start the Tailscale app", tell_user=[tell])
+    while not _tailscaled_active():
+        print(f"  Tailscale isn't answering yet: {tell}")
+        ctx.wait_enter("Press Enter when the Tailscale icon shows in the menu bar... ")
+
+
+def _prepare_tailscale_macos(ctx: SetupContext) -> str:
+    """macOS: install the Tailscale app if needed and make sure it runs. The app's CLI works for
+    the signed-in user, so there is no tailscaled to start and no operator to set."""
+    ts = system.tailscale_binary()
+    if not ts:
+        cmd = f"brew install --cask {MAC_TAILSCALE_CASK}"
+        if ctx.agent:
+            raise _AgentPause(
+                EXIT_NEEDS_HUMAN,
+                "install Tailscale",
+                tell_user=[f"install the Tailscale app ({cmd}, or https://tailscale.com/download/mac), "
+                           "open it once and allow its VPN configuration."],
+            )
+        if shutil.which("brew") and ctx.confirm(f"Install the Tailscale app with `{cmd}`?", default=True):
+            rc = subprocess.run(["brew", "install", "--cask", MAC_TAILSCALE_CASK]).returncode
+            if rc != 0:
+                raise RuntimeError(f"Tailscale install failed (exit {rc})")
+        else:
+            print("  Install the Tailscale app from https://tailscale.com/download/mac (or the Mac App Store).")
+            ctx.wait_enter("Press Enter once it is installed... ")
+        ts = system.tailscale_binary()
+        if not ts:
+            raise RuntimeError(f"Tailscale's CLI was not found (expected {system.MAC_TAILSCALE_APP_CLI})")
+    _start_tailscale_app(ctx, ts)
+    return ts
+
+
+def _prepare_tailscale_linux(ctx: SetupContext) -> tuple[str, bool]:
+    """Linux: install Tailscale, start tailscaled and set the operator, with sudo where needed.
+    Returns (tailscale binary, whether later tailscale commands need sudo)."""
     me = system.current_user()
     ts = system.tailscale_binary()
     ts_active = _tailscaled_active()
@@ -1372,6 +1431,15 @@ def _setup_tailscale(ctx: SetupContext, port: int) -> str | None:
                 use_sudo_for_ts = True
 
     assert ts is not None
+    return ts, use_sudo_for_ts
+
+
+def _setup_tailscale(ctx: SetupContext, port: int) -> str | None:
+    me = system.current_user()
+    if hostos.IS_MACOS:
+        ts, use_sudo_for_ts = _prepare_tailscale_macos(ctx), False
+    else:
+        ts, use_sudo_for_ts = _prepare_tailscale_linux(ctx)
     backend, dns = ensure_tailscale_running(ts, use_sudo=use_sudo_for_ts, ctx=ctx, check_daemon=False)
 
     while backend == "Running" and not dns:

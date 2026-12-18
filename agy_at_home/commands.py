@@ -866,9 +866,11 @@ def cmd_tunnel(argv: list[str]) -> int:
                 print("agy-at-home tunnel up: tailscale is not installed", file=sys.stderr)
                 return 1
             if not setup._tailscaled_active():
+                start = ("  open -a Tailscale   (and sign in if the app asks)" if hostos.IS_MACOS
+                         else "  sudo systemctl enable --now tailscaled")
                 print(
-                    "tailscaled is not running. Start it with:\n"
-                    "  sudo systemctl enable --now tailscaled\n"
+                    f"{'The Tailscale app' if hostos.IS_MACOS else 'tailscaled'} is not running. Start it with:\n"
+                    f"{start}\n"
                     "Then run `agy-at-home tunnel up` again.",
                     file=sys.stderr,
                 )

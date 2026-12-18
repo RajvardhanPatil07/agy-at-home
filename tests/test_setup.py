@@ -30,6 +30,23 @@ CLI = Path(__file__).resolve().parent.parent / "bin" / "agy-at-home"
 RUN_CLI = [sys.executable, "-I", str(CLI)]
 
 
+_LINUX_PINS = []
+
+
+def setUpModule():
+    # Most of these tests fake Linux tools (systemctl, apt, tailscaled). Take the Linux code paths
+    # on any machine; MacRequirementsTest switches to macOS itself.
+    _LINUX_PINS.extend([mock.patch.object(setup.hostos, "IS_MACOS", False),
+                        mock.patch.object(setup.services, "BACKEND", "systemd")])
+    for p in _LINUX_PINS:
+        p.start()
+
+
+def tearDownModule():
+    for p in _LINUX_PINS:
+        p.stop()
+
+
 class SetupTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="agy-setup-test-"))
@@ -1747,6 +1764,53 @@ class MacRequirementsTest(unittest.TestCase):
             actions, manual = setup._build_install_actions(None, {"node", "browser"}, "other")
         self.assertEqual(actions, [])
         self.assertIn("https://brew.sh", manual[0])
+
+
+
+class MacTailscaleTest(unittest.TestCase):
+    """macOS: the Tailscale app is the daemon; no sudo, no tailscaled unit, no operator."""
+
+    def setUp(self):
+        for p in (mock.patch.object(setup.hostos, "IS_MACOS", True),
+                  mock.patch.object(setup.system, "can_sudo_noninteractive",
+                                    side_effect=AssertionError("no sudo on macOS"))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.ctx = setup.SetupContext(state={"done": [], "answers": {}}, state_path=Path("/nonexistent"),
+                                      config_path=Path("/nonexistent"), agent=True)
+
+    def test_missing_app_asks_the_user_to_install_it(self):
+        with mock.patch.object(setup.system, "tailscale_binary", return_value=None):
+            with self.assertRaises(setup._AgentPause) as cm:
+                setup._prepare_tailscale_macos(self.ctx)
+        self.assertEqual(cm.exception.exit_code, setup.EXIT_NEEDS_HUMAN)
+        self.assertIn("brew install --cask tailscale-app", cm.exception.tell_user[0])
+
+    def test_app_not_running_is_opened_then_waited_for(self):
+        cli = setup.system.MAC_TAILSCALE_APP_CLI
+        answers = iter([False, False, True])
+        with mock.patch.object(setup.system, "tailscale_binary", return_value=cli), \
+             mock.patch.object(setup, "_tailscaled_active", side_effect=lambda: next(answers)), \
+             mock.patch.object(setup.time, "sleep"), \
+             mock.patch.object(setup.subprocess, "run") as run:
+            self.assertEqual(setup._prepare_tailscale_macos(self.ctx), cli)
+        run.assert_called_once_with(["open", "-g", "-a", "Tailscale"], capture_output=True)
+
+    def test_app_that_never_answers_pauses_for_the_user(self):
+        with mock.patch.object(setup.system, "tailscale_binary", return_value="/x/Tailscale"), \
+             mock.patch.object(setup, "_tailscaled_active", return_value=False), \
+             mock.patch.object(setup.subprocess, "run"):
+            with self.assertRaises(setup._AgentPause) as cm:
+                setup._start_tailscale_app(self.ctx, "/x/Tailscale", timeout_s=0)
+        self.assertIn("allow its VPN configuration", cm.exception.tell_user[0])
+
+    def test_setup_tailscale_skips_the_linux_steps(self):
+        with mock.patch.object(setup, "_prepare_tailscale_macos", return_value="/x/Tailscale"), \
+             mock.patch.object(setup, "_prepare_tailscale_linux", side_effect=AssertionError("linux path")), \
+             mock.patch.object(setup, "ensure_tailscale_running", side_effect=RuntimeError("stop here")) as ens:
+            with self.assertRaises(RuntimeError):
+                setup._setup_tailscale(self.ctx, 8791)
+        self.assertEqual(ens.call_args.kwargs["use_sudo"], False)
 
 
 if __name__ == "__main__":
