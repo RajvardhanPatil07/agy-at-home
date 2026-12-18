@@ -1939,21 +1939,14 @@ def _find_server_dir(ctx: SetupContext) -> Path | None:
 
 
 def _get_server_journal(lines: int = 30, since: str | None = None) -> str:
-    cmd = ["journalctl", "--user", "-u", "agy-at-home-server", "-u", "agy-at-home-tunnel",
-           "-n", str(lines), "--no-pager"]
-    if since:
-        cmd += ["--since", since]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        return (r.stdout or r.stderr).strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    """The server's and tunnel's last output: the journal, or their launchd log files on macOS."""
+    return services.read_logs(["agy-at-home-server", "agy-at-home-tunnel"], lines, since=since)
 
 
 def _show_server_journal(lines: int = 20) -> None:
     out = _get_server_journal(lines)
     if out:
-        print(f"\nLast {lines} journal lines:")
+        print(f"\nLast {lines} {'log' if services.BACKEND == 'launchd' else 'journal'} lines:")
         for line in out.splitlines()[-lines:]:
             print(f"  {line}")
 
@@ -1982,16 +1975,12 @@ def _wait_health(url: str, proxy: bool, timeout_s: float, poll_s: float) -> tupl
 
 
 def _unit_active(unit: str = "agy-at-home-server") -> bool:
-    try:
-        r = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=5)
-        return r.stdout.strip() == "active"
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return services.is_active(unit) == "active"
 
 
 def check_server(ctx: SetupContext) -> tuple[bool, str]:
     if not _unit_active():
-        return False, "agy-at-home-server.service is not running"
+        return False, f"{services.display_name('agy-at-home-server')} is not running"
     port = _current_port(ctx)
     url = ctx.answers.get("public_url", "").rstrip("/")
     local_code, _ = doctor._get(f"http://127.0.0.1:{port}/health", timeout=3)
@@ -2100,13 +2089,13 @@ def run_server(ctx: SetupContext) -> None:
                 ctx.answers["port"] = port
                 _reapply_tunnel_for_port(ctx, port)
                 continue
-            fail_line("agy-at-home-server.service isn't running.",
+            fail_line(f"{services.display_name('agy-at-home-server')} isn't running.",
                       f"If another server (an older install) already uses port {port}, stop it first, "
                       "or set a different PORT in ~/.config/agy-at-home/server.env.")
             _show_server_journal(20)
             if ctx.confirm("Retry server install?", default=True, safe_for_yes=False):
                 continue
-            raise RuntimeError("agy-at-home-server.service is not running")
+            raise RuntimeError(f"{services.display_name('agy-at-home-server')} is not running")
 
         local_url = f"http://127.0.0.1:{port}/health"
         ok_local, code, body = _wait_health(local_url, proxy=False, timeout_s=min(15.0, ctx.health_timeout), poll_s=min(1.0, ctx.poll_interval))
@@ -2151,6 +2140,13 @@ def run_server(ctx: SetupContext) -> None:
             if ctx.agent or not ctx.confirm("Retry the public URL check?", default=True, safe_for_yes=False):
                 raise RuntimeError("public URL health check failed")
         break
+
+    if hostos.IS_MACOS:
+        # launchd starts the agents at every login; there is no linger. Say what keeps them reachable.
+        ok_line("launchd starts the server at login (log: ~/Library/Logs/agy-at-home/agy-at-home-server.log)")
+        print("  It runs while you are logged in. Keep the Mac awake (System Settings > Energy, or `caffeinate -s`)")
+        print("  so Gemini can reach it; a locked screen is fine.")
+        return
 
     # Enable loginctl linger via sudo so the server survives logout / reboot.
     user = system.current_user()
@@ -2516,7 +2512,9 @@ def _read_passphrase(state_dir: Path) -> str:
 
 def _copy_to_clipboard(text: str) -> bool:
     cmd: list[str] | None = None
-    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+    if hostos.IS_MACOS and shutil.which("pbcopy"):
+        cmd = ["pbcopy"]
+    elif os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
         cmd = ["wl-copy"]
     elif os.environ.get("DISPLAY") and shutil.which("xclip"):
         cmd = ["xclip", "-selection", "clipboard"]

@@ -1813,5 +1813,21 @@ class MacTailscaleTest(unittest.TestCase):
         self.assertEqual(ens.call_args.kwargs["use_sudo"], False)
 
 
+
+class MacServerStepTest(unittest.TestCase):
+    def test_clipboard_uses_pbcopy(self):
+        with mock.patch.object(setup.hostos, "IS_MACOS", True), \
+             mock.patch.object(setup.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}" if n == "pbcopy" else None), \
+             mock.patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertTrue(setup._copy_to_clipboard("https://x/mcp"))
+        self.assertEqual(run.call_args.args[0], ["pbcopy"])
+        self.assertEqual(run.call_args.kwargs["input"], b"https://x/mcp")
+
+    def test_server_logs_come_from_services(self):
+        with mock.patch.object(setup.services, "read_logs", return_value="address already in use") as rl:
+            self.assertEqual(setup._get_server_journal(30, since="2026-01-01 00:00:00"), "address already in use")
+        rl.assert_called_once_with(["agy-at-home-server", "agy-at-home-tunnel"], 30, since="2026-01-01 00:00:00")
+
+
 if __name__ == "__main__":
     unittest.main()
