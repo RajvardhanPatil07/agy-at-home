@@ -21,7 +21,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
-from agy_at_home import VERSION, config, doctor, system
+from agy_at_home import VERSION, config, doctor, hostos, system
 
 STATE_VERSION = 1
 DEFAULT_PORT = system.DEFAULT_PORT
@@ -961,11 +961,8 @@ class _Detached:
 
 def _detached_alive(pid: int) -> bool:
     """True if pid is a live tailscale process (not a reused pid of something else)."""
-    try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        return False
-    return b"tailscale" in cmdline
+    args = hostos.process_args(pid)
+    return bool(args) and "tailscale" in " ".join(args).lower()
 
 
 def _start_detached_logged(cmd: list[str], log_path: Path) -> _Detached:
