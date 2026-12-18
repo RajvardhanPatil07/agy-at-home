@@ -76,6 +76,7 @@ def _load_env_file() -> None:
 
 _load_env_file()
 
+IS_MACOS = sys.platform == "darwin"   # commands run under sandbox-exec instead of bubblewrap
 HERE = Path(__file__).resolve().parent
 FULL = os.environ.get("ACCESS") == "full"  # full: whole filesystem, unsandboxed shell, network
 HOME = os.path.expanduser("~")
@@ -85,7 +86,9 @@ PORT = int(os.environ.get("PORT", "8791"))
 STATE_HOME = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
 STATE_DIR = Path(os.environ.get("STATE_DIR") or os.path.join(STATE_HOME, "agy-at-home")).expanduser()
 ALLOW_NETWORK = FULL or os.environ.get("ALLOW_NETWORK") == "1"
-SANDBOX_PATH = "/workspace"  # where the model sees the folder
+# Where the model sees the folder. bubblewrap mounts it at /workspace; macOS has no mount
+# namespaces, so there the model works with the folder's real path.
+SANDBOX_PATH = ROOT if IS_MACOS and not FULL else "/workspace"
 SCOPE = "workspace"
 ACCESS_TTL = 7 * 24 * 3600
 REFRESH_TTL = 30 * 24 * 3600
@@ -96,6 +99,9 @@ STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
 STATE_DIR.chmod(0o700)
 SANDBOX_HOME = STATE_DIR / "sandbox-home"
 SANDBOX_HOME.mkdir(exist_ok=True)
+SANDBOX_TMP = STATE_DIR / "sandbox-tmp"   # macOS: the folder-mode sandbox's private TMPDIR
+if IS_MACOS:
+    SANDBOX_TMP.mkdir(exist_ok=True)
 os.makedirs(ROOT, exist_ok=True)
 
 PASSPHRASE_FILE = STATE_DIR / "passphrase"
@@ -103,8 +109,6 @@ if not PASSPHRASE_FILE.exists():
     PASSPHRASE_FILE.write_text(secrets.token_urlsafe(18))
     PASSPHRASE_FILE.chmod(0o600)
 PASSPHRASE = PASSPHRASE_FILE.read_text().strip()
-
-IS_MACOS = sys.platform == "darwin"
 
 
 # ------------------------------------------------ protection of the server itself (full mode)
@@ -153,6 +157,9 @@ HIDDEN = [str(HERE), str(STATE_DIR), AGENT_CONFIG, AGENT_CACHE, os.path.join(HOM
 HIDDEN += [p for p in (_agent_setting("AGY_AT_HOME_BROWSER_PROFILE"), _agent_setting("AGY_AT_HOME_CACHE")) if p]
 # Extra protected paths, colon-separated (for example your tunnel credentials or a password store).
 HIDDEN += [os.path.expanduser(p) for p in os.environ.get("AGY_AT_HOME_HIDDEN", "").split(":") if p]
+if IS_MACOS:   # the launchd agents' logs (auth attempts, tool calls) and Docker Desktop's socket
+    HIDDEN += [os.path.join(HOME, "Library/Logs/agy-at-home"), os.path.join(HOME, ".docker/run"),
+               "/var/run/docker.sock"]
 # Places whose contents later run outside the sandbox: login and shell startup files, the session's
 # autostart and environment, git's global config (hooks, aliases, pager), and folders on PATH.
 READONLY = [os.path.join(HOME, p) for p in (
@@ -164,6 +171,14 @@ READONLY = [os.path.join(HOME, p) for p in (
 # Folders on the service's PATH inside home (~/.local/bin, ~/.cargo/bin, ...): a program planted there
 # runs unsandboxed the next time you or your coding agent runs a command by that name.
 READONLY += [d for d in os.environ.get("PATH", "").split(":") if d and _under(os.path.realpath(d), [HOME])]
+if IS_MACOS:
+    # launchd loads every plist in ~/Library/LaunchAgents at login. Homebrew's folders belong to
+    # the user, and the agy-at-home launchers, agent-browser and node run from them.
+    READONLY.append(os.path.join(HOME, "Library/LaunchAgents"))
+    READONLY += [d for d in os.environ.get("PATH", "").split(":") if d and os.access(d, os.W_OK)]
+    READONLY += [d for d in ("/opt/homebrew", "/usr/local/Homebrew", "/usr/local/Cellar", "/usr/local/opt",
+                             "/usr/local/bin", "/usr/local/lib", "/usr/local/Caskroom")
+                 if os.path.isdir(d) and os.access(d, os.W_OK)]
 READONLY += [os.path.expanduser(p) for p in os.environ.get("AGY_AT_HOME_READONLY", "").split(":") if p]
 # Default read-only paths you choose to give back (e.g. ~/.cargo/bin for `cargo install`), colon-separated.
 WRITABLE = [os.path.realpath(os.path.expanduser(p)) for p in os.environ.get("AGY_AT_HOME_WRITABLE", "").split(":") if p]
@@ -175,7 +190,7 @@ if FULL:  # a missing folder can't be hidden, so the model could create it (or a
 HIDDEN = [os.path.realpath(p) for p in HIDDEN]
 HIDDEN = sorted({p for p in HIDDEN if not any(q != p and _under(p, [q]) for q in HIDDEN)})
 READONLY = list(dict.fromkeys(p for p in map(os.path.realpath, READONLY) if not _under(p, HIDDEN)))
-if FULL:  # a missing folder can't be mounted read-only, so the model could create it
+if FULL and not IS_MACOS:  # a missing folder can't be mounted read-only, so the model could create it
     for p in (".config/systemd/user", ".config/autostart", ".config/environment.d"):
         os.makedirs(os.path.join(HOME, p), mode=0o700, exist_ok=True)
 
@@ -197,7 +212,7 @@ def _guarded_ancestors(paths: list[str]) -> list[str]:
 
 # ------------------------------------------------ programs the server itself runs, outside the sandbox
 # Never looked up on the service's PATH: it usually starts with folders the model can write
-# (~/.local/bin), and a planted `bwrap` there would run unsandboxed on the next command.
+# (~/.local/bin), and a planted `bwrap` or `sandbox-exec` there would run unsandboxed on the next command.
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -215,9 +230,28 @@ def system_binary(name: str) -> str:
     raise SystemExit(f"agy-at-home-server: no root-owned '{name}' found in {SYSTEM_PATH}")
 
 
-BWRAP = system_binary("bwrap")
-if FULL:
-    SYSTEMCTL, SYSTEMD_RUN, JOURNALCTL = map(system_binary, ("systemctl", "systemd-run", "journalctl"))
+if IS_MACOS:
+    import seatbelt   # server/seatbelt.py
+
+    SANDBOX_EXEC = system_binary("sandbox-exec")
+    BASH = system_binary("bash")
+
+
+    def _user_temp_dir() -> str | None:
+        """macOS's per-user temp folder (/var/folders/.../T), resolved; None if unknown."""
+        try:
+            out = subprocess.run([system_binary("getconf"), "DARWIN_USER_TEMP_DIR"], capture_output=True,
+                                 text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return os.path.realpath(out) if out else None
+
+
+    USER_TEMP_DIR = _user_temp_dir()
+else:
+    BWRAP = system_binary("bwrap")
+    if FULL:
+        SYSTEMCTL, SYSTEMD_RUN, JOURNALCTL = map(system_binary, ("systemctl", "systemd-run", "journalctl"))
 
 
 FAIL_WINDOW, FAIL_LIMIT = 900, 10  # global lockout: 10 wrong passphrases in 15 min locks login
@@ -484,6 +518,8 @@ def resolve(path: str, write: bool = False) -> str:
     if p == SANDBOX_PATH or p.startswith(SANDBOX_PATH + "/"):
         p = p[len(SANDBOX_PATH):].lstrip("/") or "."
     elif os.path.isabs(p):
+        if IS_MACOS:   # the model sees the real folder; another spelling of it (/var vs /private/var) is fine
+            return check(os.path.realpath(p), path, write)
         raise ValueError(f"Absolute paths must be under {SANDBOX_PATH}")
     full = os.path.realpath(os.path.join(ROOT, p))  # follows symlinks, including dangling ones
     return check(full, path, write)
@@ -702,6 +738,23 @@ def full_sandbox_argv(command: str, cwd: str) -> list[str]:
     return argv + ["--chdir", cwd, "--", "/bin/bash", "-lc", command]
 
 
+def macos_full_argv(command: str) -> list[str]:
+    """Full mode on macOS: the same protections as full_sandbox_argv, as a Seatbelt profile.
+    The profile is built per command: protected folders created since the last call are covered."""
+    profile = seatbelt.full_profile(HIDDEN, READONLY, _guarded_ancestors(HIDDEN + READONLY))
+    return [SANDBOX_EXEC, "-p", profile, BASH, "-lc", command]
+
+
+def macos_folder_argv(command: str) -> tuple[list[str], dict[str, str]]:
+    """Sandboxed mode on macOS: deny-by-default Seatbelt profile and a clean environment
+    (bubblewrap's --clearenv). Returns (argv, env)."""
+    profile = seatbelt.folder_profile(ROOT, str(SANDBOX_HOME.resolve()), str(SANDBOX_TMP.resolve()),
+                                      USER_TEMP_DIR, ALLOW_NETWORK)
+    env = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(SANDBOX_HOME),
+           "TMPDIR": f"{SANDBOX_TMP}/", "LANG": "en_US.UTF-8", "TERM": "dumb"}
+    return [SANDBOX_EXEC, "-p", profile, BASH, "-lc", command], env
+
+
 def sandbox_argv(command: str) -> list[str]:
     argv = [
         BWRAP,
@@ -729,13 +782,20 @@ def sandbox_argv(command: str) -> list[str]:
 @safe
 def run_command(command: str, timeout_seconds: int = 120, cwd: str = ".") -> str:
     """Run a bash command. Returns exit code and combined stdout/stderr. Max timeout 600s.
-    Sandboxed mode: cwd is ignored and the command runs in /workspace."""
+    Sandboxed mode: cwd is ignored and the command runs in the project folder."""
     timeout_seconds = max(1, min(timeout_seconds, 600))
-    if FULL:
+    env = None
+    if IS_MACOS and FULL:
+        argv, workdir = macos_full_argv(command), resolve(cwd)
+    elif IS_MACOS:
+        (argv, env), workdir = macos_folder_argv(command), ROOT
+    elif FULL:
         argv, workdir = full_sandbox_argv(command, resolve(cwd)), None
     else:
         argv, workdir = sandbox_argv(command), None
-    proc = subprocess.Popen(argv, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    if workdir is not None and not os.path.isdir(workdir):
+        raise ValueError(f"cwd {shown(workdir)} is not a directory")
+    proc = subprocess.Popen(argv, cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         out, _ = proc.communicate(timeout=timeout_seconds)
