@@ -21,7 +21,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
-from agy_at_home import VERSION, config, doctor, hostos, system
+from agy_at_home import VERSION, config, doctor, hostos, services, system
 
 STATE_VERSION = 1
 DEFAULT_PORT = system.DEFAULT_PORT
@@ -279,6 +279,8 @@ def _is_headless() -> bool:
 
 
 def _detect_pkg_manager() -> str:
+    if hostos.IS_MACOS:
+        return "brew" if shutil.which("brew") else "other"
     if shutil.which("apt-get") or shutil.which("apt"):
         return "apt"
     if shutil.which("dnf"):
@@ -368,6 +370,13 @@ def _check_uv() -> tuple[bool, str]:
     return True, f"{out or 'uv'} ({uv})"
 
 
+def _check_sandbox_exec() -> tuple[bool, str]:
+    """macOS: the server runs the model's commands under /usr/bin/sandbox-exec (Seatbelt)."""
+    if os.access("/usr/bin/sandbox-exec", os.X_OK):
+        return True, "sandbox-exec (/usr/bin/sandbox-exec)"
+    return False, "/usr/bin/sandbox-exec not found (it ships with macOS)"
+
+
 def _check_bwrap() -> tuple[bool, str]:
     bw = shutil.which("bwrap")
     if not bw:
@@ -376,6 +385,9 @@ def _check_bwrap() -> tuple[bool, str]:
 
 
 def _check_systemd_user() -> tuple[bool, str]:
+    """The service manager the server runs under: a systemd user session, or launchd on macOS."""
+    if hostos.IS_MACOS:
+        return services.available()
     sc = shutil.which("systemctl")
     if not sc:
         return False, "systemctl not found (Linux with systemd is required)"
@@ -435,25 +447,31 @@ def _collect_requirements() -> list[tuple[str, bool, str, bool, str]]:
     py_ok = sys.version_info >= (3, 10)
     py_ver = sys.version.split()[0]
     py_hint = "Install Python 3.10+ using your distribution's package manager or pyenv, then rerun setup."
+    if hostos.IS_MACOS:
+        py_hint = "Install Python 3.10+ (brew install python, or python.org), then rerun ./install.sh."
 
     sd_ok, sd_msg = _check_systemd_user()
     sd_hint = (
         "AGY at Home requires a Linux systemd user session (XDG_RUNTIME_DIR set, user bus running). "
         "Log in via SSH or a normal login shell (not `su` or `sudo`)."
     )
+    if hostos.IS_MACOS:
+        sd_hint = "Run setup as yourself in a normal login session (launchctl must work for your user)."
 
     node_ok, node_msg = _check_node()
     ab_ok, ab_msg = _check_agent_browser()
     uv_ok, uv_msg = _check_uv()
-    bw_ok, bw_msg = _check_bwrap()
+    bw_ok, bw_msg = _check_sandbox_exec() if hostos.IS_MACOS else _check_bwrap()
     br_ok, br_msg = _check_browser()
 
     items: list[tuple[str, bool, str, bool, str]] = [
         ("python", py_ok, f"python {py_ver}" if py_ok else f"python {py_ver} (need 3.10+)", True, py_hint),
-        ("systemd", sd_ok, sd_msg, True, sd_hint),
+        ("launchd" if hostos.IS_MACOS else "systemd", sd_ok, sd_msg, True, sd_hint),
         ("node", node_ok, node_msg, False, "install Node.js 18+ and npm"),
         ("agent-browser", ab_ok, ab_msg, False, "npm install -g agent-browser"),
         ("uv", uv_ok, uv_msg, False, "curl -LsSf https://astral.sh/uv/install.sh | sh"),
+        ("sandbox-exec", bw_ok, bw_msg, True, "sandbox-exec ships with macOS; reinstall macOS if it is missing")
+        if hostos.IS_MACOS else
         ("bubblewrap", bw_ok, bw_msg, False, "install bubblewrap via your package manager"),
         ("browser", br_ok, br_msg, False, "install Google Chrome or Chromium (or set AGY_AT_HOME_BROWSER)"),
     ]
@@ -640,6 +658,33 @@ def _build_install_actions(ctx: SetupContext, missing: set[str], pm: str) -> tup
             shell_cmd=cmd_str,
         ))
 
+    elif pm == "brew":
+        # Homebrew installs into a folder the user owns: no sudo.
+        formulae = (["node"] if "node" in missing else []) + (["uv"] if "uv" in missing else [])
+        if formulae:
+            cmd_str = "brew install " + " ".join(formulae)
+            actions.append(_InstallAction(
+                display=cmd_str,
+                uses_sudo=False,
+                run=lambda f=formulae: subprocess.run(["brew", "install", *f]).returncode,
+                shell_cmd=cmd_str,
+            ))
+        if "browser" in missing:
+            actions.append(_InstallAction(
+                display="brew install --cask google-chrome",
+                uses_sudo=False,
+                run=lambda: subprocess.run(["brew", "install", "--cask", "google-chrome"]).returncode,
+                shell_cmd="brew install --cask google-chrome",
+            ))
+        missing = missing - {"uv"}   # installed above instead of with curl
+
+    elif pm == "other" and hostos.IS_MACOS:
+        manual.append("Install Homebrew (https://brew.sh) and run setup again; it installs the rest for you")
+        if "node" in missing:
+            manual.append("Or install Node.js 18+ from https://nodejs.org")
+        if "browser" in missing:
+            manual.append("Or install Google Chrome from https://www.google.com/chrome/ (or set AGY_AT_HOME_BROWSER)")
+
     elif pm == "other":
         if "node" in missing:
             manual.append("Install Node.js 18+ and npm via your package manager or https://nodejs.org")
@@ -810,7 +855,7 @@ def run_access(ctx: SetupContext) -> None:
     print("     The model can read/edit files and run commands anywhere your user can")
     print("     (no sudo; ~/.config/agy-at-home and server/ stay hidden). Best on a VM.")
     print("  2) Sandbox folder")
-    print("     The model is restricted to one folder only (via bubblewrap).")
+    print(f"     The model is restricted to one folder only (via {'sandbox-exec' if hostos.IS_MACOS else 'bubblewrap'}).")
 
     if ctx.yes:
         choice = "1"

@@ -1156,9 +1156,6 @@ class SetupTest(unittest.TestCase):
             self.assertLessEqual(len(line), 80, f"Line exceeds 80 cols ({len(line)}): {line}")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmallFixesTest(unittest.TestCase):
     def test_saved_display_dead(self):
@@ -1721,3 +1718,36 @@ class AgentReviewFixesTest(unittest.TestCase):
         setup._Detached(7, log_path, proc).stop()
         proc.terminate.assert_called_once()
         self.assertFalse(pid_path.exists())
+
+
+class MacRequirementsTest(unittest.TestCase):
+    """macOS: launchd and sandbox-exec instead of systemd and bubblewrap; Homebrew installs the rest."""
+
+    def test_requirement_ids_on_macos(self):
+        with mock.patch.object(setup.hostos, "IS_MACOS", True), \
+             mock.patch.object(setup.services, "available", return_value=(True, "launchd gui/501")), \
+             mock.patch.object(setup, "_check_node", return_value=(True, "node")), \
+             mock.patch.object(setup, "_check_agent_browser", return_value=(True, "ab")), \
+             mock.patch.object(setup, "_check_uv", return_value=(True, "uv")), \
+             mock.patch.object(setup, "_check_browser", return_value=(True, "browser")), \
+             mock.patch.object(setup, "_check_bwrap", side_effect=AssertionError("no bwrap on macOS")):
+            ids = [item[0] for item in setup._collect_requirements()]
+        self.assertEqual(ids, ["python", "launchd", "node", "agent-browser", "uv", "sandbox-exec", "browser"])
+
+    def test_homebrew_installs_without_sudo(self):
+        with mock.patch.object(setup.hostos, "IS_MACOS", True), \
+             mock.patch.object(setup, "_npm_prefix_writable", return_value=True):
+            actions, manual = setup._build_install_actions(None, {"node", "uv", "browser"}, "brew")
+        self.assertEqual([a.display for a in actions], ["brew install node uv", "brew install --cask google-chrome"])
+        self.assertFalse(any(a.uses_sudo for a in actions))
+        self.assertEqual(manual, [])
+
+    def test_without_homebrew_points_to_brew_sh(self):
+        with mock.patch.object(setup.hostos, "IS_MACOS", True):
+            actions, manual = setup._build_install_actions(None, {"node", "browser"}, "other")
+        self.assertEqual(actions, [])
+        self.assertIn("https://brew.sh", manual[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
