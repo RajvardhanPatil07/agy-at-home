@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from agy_at_home import config, system
+from agy_at_home import config, services, system
 
 SYSTEM_INSTALL_PATHS = (
     Path("/usr/local/lib/agy-at-home"),
@@ -85,7 +85,8 @@ def _cache_dir() -> Path:
 
 
 def _systemd_user_dir() -> Path:
-    return _config_home() / "systemd/user"
+    """Folder of our unit files: ~/.config/systemd/user, or ~/Library/LaunchAgents on macOS."""
+    return services.unit_dir()
 
 
 def _user_install_paths() -> tuple[Path, ...]:
@@ -162,8 +163,10 @@ def _needs_sudo(path: Path) -> bool:
 
 
 def _unit_loaded(unit: str) -> bool:
-    if not shutil.which("systemctl"):
+    if not services.manager_installed():
         return False
+    if services.BACKEND == "launchd":
+        return services.is_active(unit) not in ("inactive", "unknown")
     try:
         r = subprocess.run(
             ["systemctl", "--user", "show", unit, "-p", "LoadState", "-p", "ActiveState"],
@@ -250,12 +253,12 @@ def build_plan(*, keep_config: bool = False) -> UninstallPlan:
     server_env = config.read_env_file(server_env_file) if server_env_file.exists() else {}
     user_conf = config.read_env_file(config_file) if config_file.exists() else {}
 
-    # 1. Literal systemd user units only (never AGY_AT_HOME_SERVER_UNIT)
-    unit_dir = _systemd_user_dir()
+    # 1. Literal unit names only (never AGY_AT_HOME_SERVER_UNIT): systemd user units, or the
+    #    launchd agents of the same names on macOS
     units: list[str] = []
     unit_files: list[Path] = []
     for unit in (system.SERVER_UNIT, system.TUNNEL_UNIT, system.DISPLAY_UNIT):
-        uf = unit_dir / unit
+        uf = services.unit_file(unit)
         exists = _path_exists(uf)
         if exists:
             unit_files.append(uf)
@@ -321,7 +324,8 @@ def build_plan(*, keep_config: bool = False) -> UninstallPlan:
 
     cache_dir = _cache_dir()
     user_dirs: list[Path] = []
-    for d in (cache_dir, state_dir):
+    log_dir = services.log_dir() if services.BACKEND == "launchd" else None   # launchd agents' logs
+    for d in (cache_dir, state_dir, log_dir):
         if d is None or not _path_exists(d) or _inside_git_checkout(d):
             continue
         if not _is_safe_removal_dir(d):
@@ -405,7 +409,8 @@ def print_plan(plan: UninstallPlan) -> None:
     else:
         if plan.units or plan.unit_files:
             names = ", ".join(plan.units or [p.name for p in plan.unit_files])
-            print(f"  - Stop, disable and remove systemd user units: {names}")
+            kind = "launchd agents" if services.BACKEND == "launchd" else "systemd user units"
+            print(f"  - Stop, disable and remove {kind}: {names}")
         for hp in plan.funnel_ports_disable:
             print(f"  - Turn off Tailscale Funnel on HTTPS port {hp} (`tailscale funnel --https={hp} off`)")
         if plan.cloudflared_config:
@@ -447,18 +452,16 @@ def execute_plan(plan: UninstallPlan) -> int:
     errors = 0
 
     # 1. Stop, disable, reset-failed, remove unit files, daemon-reload
-    if plan.units:
-        if shutil.which("systemctl"):
-            subprocess.run(["systemctl", "--user", "disable", "--now", *plan.units], capture_output=True)
-            subprocess.run(["systemctl", "--user", "reset-failed", *plan.units], capture_output=True)
+    if plan.units and services.manager_installed():
+        services.remove(plan.units)
     for uf in plan.unit_files:
         try:
             _remove_path(uf)
         except OSError as e:
             print(f"warning: could not remove {uf}: {e}", file=sys.stderr)
             errors += 1
-    if (plan.units or plan.unit_files) and shutil.which("systemctl"):
-        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    if (plan.units or plan.unit_files) and services.manager_installed():
+        services.daemon_reload()
 
     # 2. Tailscale Funnel (non-shared, proven ports only; never funnel reset)
     for hp in plan.funnel_ports_disable:
@@ -543,7 +546,8 @@ def print_manual_steps(plan: UninstallPlan) -> None:
         print(f"  - Custom browser profile (kept): {plan.kept_browser_profile}")
     if plan.kept_config_dir:
         print(f"  - Config folder (kept): {plan.kept_config_dir}")
-    print(f"  - Linger (only if no other user services need it): sudo loginctl disable-linger {plan.current_user}")
+    if services.BACKEND == "systemd":
+        print(f"  - Linger (only if no other user services need it): sudo loginctl disable-linger {plan.current_user}")
 
 
 def run_uninstall(*, yes: bool = False, keep_config: bool = False) -> int:

@@ -23,6 +23,9 @@ from agy_at_home import config, doctor, system, uninstall
 
 class UninstallTest(unittest.TestCase):
     def setUp(self):
+        backend = mock.patch.object(uninstall.services, "BACKEND", "systemd")   # these fake systemctl
+        backend.start()
+        self.addCleanup(backend.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.home = Path(self._tmp.name) / "home"
         self.home.mkdir()
@@ -127,6 +130,34 @@ class UninstallTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         m_refuse.assert_called_once_with("agy-at-home uninstall")
         self.assertTrue(self.conf_dir.exists())
+
+    def test_macos_removes_launchd_agents_and_their_logs(self):
+        self._populate_standard_install()
+        agents = self.home / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True)
+        plist = agents / "agy-at-home-server.plist"
+        plist.write_text("<plist/>\n")
+        (agents / "foreign-server-unit.plist").write_text("<plist/>\n")
+        logs = self.home / "Library" / "Logs" / "agy-at-home"
+        logs.mkdir(parents=True)
+        (logs / "agy-at-home-server.log").write_text("started\n")
+        out = io.StringIO()
+        with (
+            mock.patch.object(uninstall.services, "BACKEND", "launchd"),
+            mock.patch.object(uninstall.services, "manager_installed", return_value=True),
+            mock.patch.object(uninstall.services, "is_active", return_value="inactive"),
+            mock.patch.object(uninstall.services, "remove") as m_remove,
+            mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")),
+            redirect_stdout(out),
+        ):
+            rc = uninstall.run_uninstall(yes=True)
+        self.assertEqual(rc, 0, out.getvalue())
+        m_remove.assert_called_once_with([system.SERVER_UNIT])
+        self.assertFalse(plist.exists())
+        self.assertTrue((agents / "foreign-server-unit.plist").exists())
+        self.assertFalse(logs.exists())
+        self.assertIn("Stop, disable and remove launchd agents", out.getvalue())
+        self.assertNotIn("loginctl", out.getvalue())
 
     def test_non_tty_without_yes_prints_plan_and_exits_2(self):
         self._populate_standard_install()
