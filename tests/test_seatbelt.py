@@ -81,6 +81,14 @@ class SandboxExecTest(unittest.TestCase):
         self.assertNotEqual(self.run_in(prof, "sudo -n true").returncode, 0)
         self.assertNotEqual(self.run_in(prof, "launchctl list").returncode, 0)
         self.assertNotEqual(self.run_in(prof, "cp /bin/launchctl ./lc").returncode, 0)
+        outside = subprocess.Popen(["/bin/sleep", "30"])
+        try:
+            r = self.run_in(prof, f"kill {outside.pid}; sleep 20 & kill $! && echo own-child-ok")
+            self.assertIsNone(outside.poll())                 # can't signal a process outside
+            self.assertIn("own-child-ok", r.stdout, r.stderr)
+        finally:
+            outside.kill()
+            outside.wait()
         # Ordinary work still runs, also next to protected files
         r = self.run_in(prof, f"echo ok > f && cat f && echo hi > '{self.tmp}/home/.config/other' && echo wrote")
         self.assertEqual(r.stdout.split(), ["ok", "wrote"], r.stderr)

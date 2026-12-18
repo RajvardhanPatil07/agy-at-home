@@ -9,13 +9,13 @@ normalization) can't get around them.
 Two profiles, matching the server's two modes:
 
 - full_profile(): everything is allowed except the HIDDEN paths (no read or write), the READONLY
-  paths (no write), renaming the folders above them, privilege escalation (sudo, su), and the ways
-  out of the sandbox a process normally has on a Mac: launchctl, Apple Events (osascript) and
-  LaunchServices (open).
+  paths (no write), renaming the folders above them, privilege escalation (sudo, su), signalling
+  processes outside the sandbox (the server, the browser), and the ways out of the sandbox a
+  process normally has on a Mac: launchctl, Apple Events (osascript) and LaunchServices (open).
 - folder_profile(): nothing is allowed except reading system folders, reading and writing the
   project folder plus a private home and temp folder, and (if allowed) IP networking.
 
-Limits compared with bubblewrap: there is no PID namespace (a command can see other processes
+Limits compared with bubblewrap: there is no PID namespace (a command can list other processes
 with ps, though it can only signal its own), and a program that talks to launchd's XPC interface
 directly, without the launchctl binary, could still submit a job that runs outside the sandbox.
 
@@ -110,6 +110,8 @@ def full_profile(hidden: Iterable[str], readonly: Iterable[str], guarded: Iterab
         + _blocked_programs()
         + "(deny appleevent-send)\n"
         + _blocked_services(BLOCKED_SERVICES_FULL)
+        # bubblewrap's PID namespace: no killing the server, the browser or the user's other programs
+        + "(deny signal)\n(allow signal (target same-sandbox))\n"
     )
 
 
