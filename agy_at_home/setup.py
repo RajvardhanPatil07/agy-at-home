@@ -273,6 +273,8 @@ class Step:
 # ---------------------------------------------------------------------------
 
 def _is_headless() -> bool:
+    if hostos.IS_MACOS:   # macOS always has a window server for the browser
+        return False
     return sys.platform.startswith("linux") and not (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("AGY_AT_HOME_DISPLAY")
     )

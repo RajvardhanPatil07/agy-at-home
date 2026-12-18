@@ -53,6 +53,7 @@ class LaunchdTest(unittest.TestCase):
             mock.patch.object(services, "BACKEND", "launchd"),
             mock.patch.object(services.Path, "home", return_value=self.home),
             mock.patch.object(services, "_DOMAIN", ["gui/501"]),
+            mock.patch.object(services.shutil, "which", return_value="/bin/launchctl"),
         ]
         for p in patches:
             p.start()

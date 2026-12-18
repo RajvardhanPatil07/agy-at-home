@@ -145,7 +145,7 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(r1.returncode, 0, r1.stderr)
 
             r2 = subprocess.run(
-                [str(INBOX), "answer", tmp, "q1"],
+                [sys.executable, "-I", str(INBOX), "answer", tmp, "q1"],
                 input="Hello from the model!\n",
                 capture_output=True, text=True, env=_clean_env(), timeout=15,
             )
@@ -184,7 +184,7 @@ class BridgeTest(unittest.TestCase):
                         break
                     time.sleep(0.05)
                 w = subprocess.run(
-                    [str(INBOX), "wait", tmp],
+                    [sys.executable, "-I", str(INBOX), "wait", tmp],
                     capture_output=True, text=True, env=_clean_env(), timeout=15,
                 )
                 assert w.returncode == 0 and "QUESTION q2" in w.stdout, w.stdout + w.stderr
