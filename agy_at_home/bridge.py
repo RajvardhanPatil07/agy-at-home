@@ -788,6 +788,23 @@ def detect_signed_in_account(session: str = "agyh-setup") -> str | None:
     return None
 
 
+# Select all in the prompt box: Cmd+A on macOS (Control+A only moves to the start of the line there).
+SELECT_ALL = "Meta+a" if IS_MACOS else "Control+a"
+_PROMPT_TEXT_JS = '(document.querySelector(".ql-editor")?.innerText || "").replace(/[\\s\\ufeff]/g, "")'
+
+
+def clear_prompt(br: Browser, box: str, check: bool = True) -> None:
+    """Empty the prompt box. Gemini restores an unsent draft in every new chat, and text left in front
+    of the cursor keeps "@" from opening the connector menu, so make sure it is really empty."""
+    br.run("click", box, check=check)
+    br.run("press", SELECT_ALL, check=check)
+    br.run("press", "Backspace", check=check)
+    if br.eval(_PROMPT_TEXT_JS):
+        br.eval('(()=>{const e=document.querySelector(".ql-editor");if(!e)return;e.focus();'
+                'const r=document.createRange();r.selectNodeContents(e);const s=getSelection();'
+                's.removeAllRanges();s.addRange(r);document.execCommand("delete");})()')
+
+
 def _find_connector_item(br: Browser, connector: str, tries: int = 4, delay: float = 0.5) -> tuple[str | None, list[str]]:
     pat = re.compile(rf'menuitem "{re.escape(connector)}"[^\n]*?\bref=(e\d+)', re.I)   # Gemini may change the case
     items: list[str] = []
@@ -975,9 +992,7 @@ def start_chat(br: Browser, project: Path, qid: str, question: str, window: int,
         detail = f"{heading}: {body}" if heading and not body.startswith(heading) else (body or heading or "unknown dialog")
         raise RuntimeError(f"A dialog is covering the Gemini page: {detail}")
     box = br.ref(r'textbox "Enter a prompt for Gemini"')
-    br.run("click", box)
-    br.run("press", "Control+a")
-    br.run("press", "Backspace")
+    clear_prompt(br, box)
     connector_typed = "@" + (connector.split()[0] if connector.split() else connector)
     br.run("type", box, connector_typed)
     br.run("wait", "1500")
@@ -1040,17 +1055,13 @@ def probe_account(account: str | None = None, connector: str | None = None) -> d
         box = br.try_ref(r'textbox "Enter a prompt for Gemini"', tries=3, delay=0.5)
         if box:
             connector_typed = "@" + (connector.split()[0] if connector.split() else connector)
-            br.run("click", box)
-            br.run("press", "Control+a")
-            br.run("press", "Backspace")
+            clear_prompt(br, box)
             br.run("type", box, connector_typed)
             br.run("wait", "1500")
             conn_ref, _ = _find_connector_item(br, connector, tries=3, delay=0.5)
             has_connector = bool(conn_ref)
             br.run("press", "Escape", check=False)
-            br.run("click", box, check=False)
-            br.run("press", "Control+a", check=False)
-            br.run("press", "Backspace", check=False)
+            clear_prompt(br, box, check=False)   # don't leave "@Agy" behind as the next chat's draft
 
         return {
             "account": shown_account,
