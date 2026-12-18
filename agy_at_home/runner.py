@@ -193,16 +193,23 @@ def active_runs() -> dict[str, str]:
     return runs
 
 
+def _spellings(path: str) -> set[str]:
+    """A path as written and with symlinks resolved. On macOS /tmp and /var are symlinks into
+    /private, so the model and the runner can name the same folder two ways."""
+    return {os.path.normpath(path), os.path.realpath(path)}
+
+
 def belongs_to(rec: dict, me: str, my_cwd: str) -> bool:
     """Attribute a server tool call to one of the concurrently running sessions."""
     runs = active_runs()
     runs.setdefault(me, os.path.normpath(my_cwd))
-    paths = evidence_paths(rec)
+    paths = {s for p in evidence_paths(rec) for s in _spellings(p)}
     best, best_len = None, -1
     for path in paths:
         for key, cwd in runs.items():
-            if under(path, cwd) and len(cwd) > best_len:
-                best, best_len = key, len(cwd)
+            for root in _spellings(cwd):
+                if under(path, root) and len(cwd) > best_len:
+                    best, best_len = key, len(cwd)
     if best is not None:
         return best == me
     return len(runs) == 1  # no usable path evidence: show only if we're the only run
