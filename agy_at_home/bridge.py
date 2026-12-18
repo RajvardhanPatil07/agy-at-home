@@ -454,6 +454,7 @@ def model_project_path(project: Path) -> str:
 
 def prompt_text(project: Path, qid: str, question: str, window: int) -> str:
     project = model_project_path(project)
+    project_arg = shlex.quote(project)   # macOS folders often have spaces ("My Projects")
     return f""" You're being consulted by another coding agent (Claude Code or similar) through files. The project it's asking about is on this computer at:
 {project}
 
@@ -464,8 +465,8 @@ Use {CONNECTOR}'s tools (list_files, read_file, search, run_command) to look at 
 === End of question ===
 
 How to reply (important):
-1. The other agent can't see this chat, only what you hand in. When your answer is ready, hand it in with run_command: pipe your complete Markdown answer into the command `agy-at-home-inbox answer {project} {qid}` (a quoted heredoc with the delimiter END_OF_ANSWER works well).
-""" + (f"""2. That's the only question in this session. After handing in, reply in this chat with one short line and stop. Don't change project files unless the question explicitly asks you to, and leave the {STATE_FOLDER} folder alone.""" if window <= 0 else f"""2. That command saves the answer, then waits up to 90 seconds for a follow-up question and prints one of: QUESTION (research it and hand in the answer the same way, using the new question id), NO_QUESTION (run `agy-at-home-inbox wait {project}` with run_command to keep waiting), or SESSION_OVER (stop and reply in this chat with one short line).
+1. The other agent can't see this chat, only what you hand in. When your answer is ready, hand it in with run_command: pipe your complete Markdown answer into the command `agy-at-home-inbox answer {project_arg} {qid}` (a quoted heredoc with the delimiter END_OF_ANSWER works well).
+""" + (f"""2. That's the only question in this session. After handing in, reply in this chat with one short line and stop. Don't change project files unless the question explicitly asks you to, and leave the {STATE_FOLDER} folder alone.""" if window <= 0 else f"""2. That command saves the answer, then waits up to 90 seconds for a follow-up question and prints one of: QUESTION (research it and hand in the answer the same way, using the new question id), NO_QUESTION (run `agy-at-home-inbox wait {project_arg}` with run_command to keep waiting), or SESSION_OVER (stop and reply in this chat with one short line).
 3. Keep this going for about {window} minutes, until SESSION_OVER. Don't reply in this chat between questions. Don't change project files unless a question explicitly asks you to, and leave the {STATE_FOLDER} folder alone.""")
 
 

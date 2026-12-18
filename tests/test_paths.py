@@ -1,4 +1,4 @@
-"""Sandbox path mapping: the model sees a sandboxed server's folder as /workspace.
+"""Sandbox path mapping: the model sees a sandboxed server's folder as /workspace (Linux) or its real path (macOS).
 
 Run: python3 -m unittest tests.test_paths -v
 """
@@ -21,6 +21,9 @@ class SandboxPathsTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         config._SANDBOX_ROOT.clear()
         self.addCleanup(config._SANDBOX_ROOT.clear)
+        linux = mock.patch.object(config, "SANDBOX_REAL_PATHS", False)   # bubblewrap's /workspace
+        linux.start()
+        self.addCleanup(linux.stop)
 
     def sandboxed(self, env):
         return mock.patch.object(config, "server_install", return_value={"env": env})
@@ -37,6 +40,25 @@ class SandboxPathsTest(unittest.TestCase):
             self.assertIsNone(config.to_model_path("/etc"))
             self.assertEqual(config.to_host_path("/workspace/proj/a.py"), os.path.join(self.root, "proj/a.py"))
             self.assertEqual(config.to_host_path("proj/a.py"), os.path.join(self.root, "proj/a.py"))
+
+    def test_macos_sandbox_uses_real_paths(self):
+        with self.sandboxed({"WORKSPACE": self.root}), mock.patch.object(config, "SANDBOX_REAL_PATHS", True):
+            proj = os.path.join(self.root, "proj")
+            self.assertEqual(config.to_model_path(proj), proj)
+            self.assertIsNone(config.to_model_path("/etc"))
+            self.assertEqual(config.to_host_path(proj + "/a.py"), proj + "/a.py")
+            self.assertEqual(config.to_host_path("proj/a.py"), proj + "/a.py")
+            text = bridge.prompt_text(Path(proj), "q1", "hi", 0)
+            self.assertIn(f"agy-at-home-inbox answer {proj} q1", text)
+            self.assertNotIn("/workspace", text)
+
+    def test_prompt_quotes_a_project_path_with_spaces(self):
+        proj = Path(self.root) / "My Projects" / "app"
+        proj.mkdir(parents=True)
+        with self.sandboxed({"ACCESS": "full"}):
+            text = bridge.prompt_text(proj, "q1", "hi", 10)
+        self.assertIn(f"`agy-at-home-inbox answer '{proj}' q1`", text)
+        self.assertIn(f"`agy-at-home-inbox wait '{proj}'`", text)
 
     def test_prompt_uses_the_model_path_and_outside_folders_fail(self):
         with self.sandboxed({"WORKSPACE": self.root}):
