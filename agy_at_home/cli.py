@@ -559,14 +559,16 @@ Exit codes:
 HELP_SERVER = """Usage:
   agy-at-home server status|start|stop|restart|logs|passphrase [NEW]
 
-Control the local MCP server systemd user service (and its tunnel unit if installed).
+Control the local MCP server service (and its tunnel if installed): a systemd user unit on Linux,
+a launchd agent in ~/Library/LaunchAgents on macOS.
 
 Subcommands:
-  status                show systemd status for the server unit
+  status                show the server's (and tunnel's) service status
   start                 reset failed state and enable + start the server
   stop                  disable and stop the server
   restart               reset failed state and restart the server
-  logs [journalctl...]  show recent server logs (passes extra flags to journalctl)
+  logs [journalctl...]  show recent server logs (Linux passes extra flags to journalctl; macOS
+                        shows ~/Library/Logs/agy-at-home/agy-at-home-server.log)
   passphrase [NEW]      print the current OAuth passphrase, or set a new one and restart
 
 Examples:
@@ -575,7 +577,7 @@ Examples:
   agy-at-home server passphrase
 
 Exit codes:
-  0  success (or systemctl/journalctl exit code)
+  0  success (or the systemctl/journalctl/launchctl exit code)
   1  could not read passphrase file
   2  usage error
 """
@@ -589,7 +591,7 @@ Inspect or start the public HTTPS tunnel (Tailscale Funnel or Cloudflare Tunnel)
 
 Subcommands:
   status                show tunnel type, public URL, state, and Funnel mapping (default)
-  up                    bring up Tailscale or restart the cloudflared user unit
+  up                    bring up Tailscale or restart the cloudflared service
   url                   print the public HTTPS URL (exit 1 if not configured)
 
 Examples:
@@ -609,7 +611,8 @@ HELP_LOGS = """Usage:
 View logs for the MCP server, the bridge browser, or setup tunnel commands.
 
 Targets:
-  server                journalctl --user -u agy-at-home-server (default)
+  server                journalctl --user -u agy-at-home-server, or on macOS
+                        ~/Library/Logs/agy-at-home/agy-at-home-server.log (default)
   browser               bridge browser stderr log (~/.cache/agy-at-home/browser.log)
   setup                 Tailscale setup/tunnel logs in ~/.cache/agy-at-home/
 
@@ -661,7 +664,7 @@ Examples:
 HELP_UNINSTALL = """Usage:
   agy-at-home uninstall [--yes] [--keep-config]
 
-Remove AGY at Home systemd user units, Tailscale Funnel mapping created by setup,
+Remove AGY at Home services (systemd user units, or launchd agents on macOS), the Tailscale Funnel mapping created by setup,
 cache/state directories, and installed binaries. Never run with sudo.
 
 Options:

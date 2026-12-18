@@ -11,8 +11,9 @@
 # PATH that cannot find agent-browser or tools in ~/.local/bin.
 #AGY_AT_HOME_PATH=~/.local/bin:~/.npm-global/bin
 
-# The server is found through its systemd user unit (default: agy-at-home-server). Set one of
-# these if you run it under another unit name, or by hand.
+# The server is found through its systemd user unit, or on macOS its launchd agent
+# ~/Library/LaunchAgents/<name>.plist (default name: agy-at-home-server). Set one of these if
+# you run it under another name, or by hand.
 #AGY_AT_HOME_SERVER_UNIT=agy-at-home-server
 #AGY_AT_HOME_SERVER_DIR=~/agy-at-home/server
 #AGY_AT_HOME_SERVER_ENV=~/.config/agy-at-home/server.env
@@ -36,7 +37,9 @@
 
 # Chromium-based browser binary (name on PATH or full path). Default: the first of
 # google-chrome, google-chrome-stable, chromium, chromium-browser, brave-browser, brave,
-# microsoft-edge, microsoft-edge-stable, vivaldi, vivaldi-stable on PATH.
+# microsoft-edge, microsoft-edge-stable, vivaldi, vivaldi-stable on PATH. On macOS also an app
+# name ("Brave Browser") or a .app path; by default the first of Google Chrome, Chromium,
+# Brave Browser, Microsoft Edge and Vivaldi in /Applications.
 # You can also set this with: agy-at-home config set AGY_AT_HOME_BROWSER brave-browser
 #AGY_AT_HOME_BROWSER=/usr/bin/brave-browser
 
@@ -46,7 +49,8 @@
 # Chrome DevTools Protocol port. If a browser is already listening here, the bridge reuses it.
 #AGY_AT_HOME_CDP_PORT=9226
 
-# X display for the browser on a headless machine or when the ACP client has no DISPLAY set.
+# X display for the browser on a headless Linux machine or when the ACP client has no DISPLAY set
+# (not used on macOS).
 #AGY_AT_HOME_DISPLAY=:99
 
 # Extra browser flags, space-separated.
