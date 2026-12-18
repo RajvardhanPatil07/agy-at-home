@@ -9,7 +9,6 @@ import dataclasses
 import json
 import os
 import pwd
-import re
 import shlex
 import shutil
 import socket
@@ -19,7 +18,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
-from agy_at_home import config, hostos
+from agy_at_home import config, hostos, services
 
 SERVER_UNIT = "agy-at-home-server.service"   # always the literal unit server/install.sh writes,
 TUNNEL_UNIT = "agy-at-home-tunnel.service"   # never AGY_AT_HOME_SERVER_UNIT (that may name a foreign server)
@@ -185,36 +184,12 @@ def listener_info(port: int) -> tuple[str, int | None]:
 
 
 def _pid_systemd_unit(pid: int) -> str:
-    """Return the systemd .service unit name for <pid> from /proc/<pid>/cgroup, or '' if none."""
-    try:
-        proc_cg = Path(f"/proc/{pid}/cgroup").read_text()
-    except OSError:
-        return ""
-    for line in proc_cg.splitlines():
-        parts = line.split(":", 2)
-        if len(parts) != 3:
-            continue
-        cg_path = parts[2].strip()
-        for seg in reversed(cg_path.split("/")):
-            if seg.endswith(".service") and not re.fullmatch(r"user@\d+\.service", seg):
-                return seg
-    return ""
+    """The service unit name for <pid> ('' if none, and always '' on macOS)."""
+    return services.unit_of_pid(pid)
 
 
 def _unit_show(unit: str) -> dict[str, str]:
-    sc = shutil.which("systemctl")
-    if not sc:
-        return {}
-    try:
-        r = subprocess.run(
-            [sc, "--user", "show", unit, "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    if r.returncode != 0:
-        return {}
-    return dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+    return services.show(unit)
 
 
 def _server_env_path() -> Path:
@@ -227,40 +202,15 @@ def _server_env_path() -> Path:
 
 
 def is_our_server_pid(pid: int | None, unit: str = SERVER_UNIT) -> bool:
-    """True if the user unit is active and pid is its MainPID or lives in its cgroup
-    (`systemctl --user show <unit> -p ActiveState -p MainPID -p ControlGroup`, /proc/<pid>/cgroup)."""
-    if pid is None or pid <= 0:
-        return False
-    props = _unit_show(unit)
-    if props.get("ActiveState") != "active":
-        return False
-    try:
-        main_pid = int(props.get("MainPID") or "0")
-    except ValueError:
-        main_pid = 0
-    if main_pid > 0 and pid == main_pid:
-        return True
-    cgroup = (props.get("ControlGroup") or "").strip()
-    if not cgroup:
-        return False
-    try:
-        proc_cg = Path(f"/proc/{pid}/cgroup").read_text()
-    except OSError:
-        return False
-    cg_prefix = cgroup.rstrip("/") + "/"
-    for line in proc_cg.splitlines():
-        parts = line.split(":", 2)
-        if len(parts) == 3:
-            cg_path = parts[2].strip()
-            if cg_path == cgroup or cg_path.startswith(cg_prefix):
-                return True
-    return False
+    """True if the server unit is active and pid is its main process or runs inside it
+    (its cgroup on Linux, a child of its main process on macOS)."""
+    return services.owns_pid(unit, pid)
 
 
 def port_is_ours(port: int, unit: str = SERVER_UNIT) -> bool:
-    """True if something listens on <port> and it is our server unit. If `ss` is unavailable or
-    fails, fall back to: unit active AND its server.env PORT equals <port>. When `ss` ran cleanly
-    without showing a PID, the listener belongs to another user (not our user unit)."""
+    """True if something listens on <port> and it is our server unit. If `ss`/`lsof` is unavailable
+    or fails, fall back to: unit active AND its server.env PORT equals <port>. When the lookup ran
+    cleanly without showing a PID, the listener belongs to another user (not our user unit)."""
     if port_bindable(port):
         return False
     ss_ok, _, pid = _ss_listener_info(port)

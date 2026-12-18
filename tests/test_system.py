@@ -102,6 +102,13 @@ class RunSudoAndStreamedTest(unittest.TestCase):
 
 
 class PortHelpersTest(unittest.TestCase):
+    def setUp(self):
+        # These fake systemctl and ss output, so take the Linux code path on any machine.
+        for p in (mock.patch.object(system.services, "BACKEND", "systemd"),
+                  mock.patch.object(system.hostos, "IS_MACOS", False)):
+            p.start()
+            self.addCleanup(p.stop)
+
     def test_port_bindable_true_and_false(self):
         sock = mock.MagicMock()
         with mock.patch("socket.socket", return_value=sock):
@@ -117,16 +124,14 @@ class PortHelpersTest(unittest.TestCase):
 
     def test_listener_info_parses_ss_output(self):
         ss_out = 'LISTEN 0 2048 127.0.0.1:8791 0.0.0.0:* users:(("vm-mcp",pid=4123,fd=7))\n'
-        with mock.patch.object(system.hostos, "IS_MACOS", False), \
-             mock.patch("shutil.which", return_value="/usr/bin/ss"), \
+        with mock.patch("shutil.which", return_value="/usr/bin/ss"), \
              mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout=ss_out)):
             self.assertEqual(system.listener_info(8791), ("vm-mcp", 4123))
 
     def test_listener_info_unknown_when_no_users_or_no_ss(self):
-        with mock.patch.object(system.hostos, "IS_MACOS", False), mock.patch("shutil.which", return_value=None):
+        with mock.patch("shutil.which", return_value=None):
             self.assertEqual(system.listener_info(8791), ("", None))
-        with mock.patch.object(system.hostos, "IS_MACOS", False), \
-             mock.patch("shutil.which", return_value="/usr/bin/ss"), \
+        with mock.patch("shutil.which", return_value="/usr/bin/ss"), \
              mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout="LISTEN 0 128 127.0.0.1:8791 0.0.0.0:*\n")):
             self.assertEqual(system.listener_info(8791), ("", None))
 
