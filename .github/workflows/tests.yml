@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+  server-macos:
+    name: server end-to-end (macOS, ${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [sandbox, full]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install server dependencies
+        working-directory: server
+        run: uv sync
+      - name: Start a throwaway server
+        run: |
+          mkdir -p "$RUNNER_TEMP/ws"
+          if [ "${{ matrix.mode }}" = full ]; then
+            export ACCESS=full
+          else
+            export WORKSPACE="$RUNNER_TEMP/ws"
+          fi
+          PUBLIC_URL=http://127.0.0.1:8793 PORT=8793 STATE_DIR="$RUNNER_TEMP/state" \
+            server/.venv/bin/python server/server.py > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8793/health && break
+            sleep 1
+          done
+      - name: End-to-end checks
+        run: |
+          uv run --no-project --with httpx python tests/e2e_server.py \
+            http://127.0.0.1:8793 "$(cat "$RUNNER_TEMP/state/passphrase")" ${{ matrix.mode }} "$PWD/server"
+      - name: Server log
+        if: always()
+        run: tail -n 100 "$RUNNER_TEMP/server.log"
