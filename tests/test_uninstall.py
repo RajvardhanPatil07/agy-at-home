@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -666,9 +667,13 @@ class InstallerScriptTest(unittest.TestCase):
                 XDG_STATE_HOME=str(Path(td) / "state"),
                 PORT="notaport",
             )
+            # A copy, so where this checkout lives doesn't matter (macOS refuses ~/Documents).
+            server = Path(td) / "server"
+            server.mkdir()
+            shutil.copy2(self.REPO / "server" / "install.sh", server / "install.sh")
             r = subprocess.run(
                 ["./server/install.sh", "https://example.ts.net", "full"],
-                cwd=self.REPO,
+                cwd=td,
                 env=env,
                 capture_output=True,
                 text=True,

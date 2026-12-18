@@ -3,7 +3,7 @@
 #
 #   ./install.sh
 #       Installs root-owned into /usr/local/lib/agy-at-home and /usr/local/bin (uses sudo),
-#       then offers to run guided setup (`agy-at-home setup`).
+#       then offers to run guided setup (`agy-at-home setup`). Linux and macOS.
 #   ./install.sh --yes    (or AGY_AT_HOME_YES=1 ./install.sh)
 #       Non-interactive install: skips "Run setup now? [Y/n]" and does not start interactive setup.
 #       With no TTY and no passwordless sudo, prints one command for the user and exits 10.
@@ -13,6 +13,9 @@
 #       Installs into ~/.local/lib/agy-at-home and ~/.local/bin without sudo.
 #   ./install.sh --server <public-url> [full|<folder>] [--tunnel <cloudflared.yml>]
 #       Also runs server/install.sh with the given arguments.
+#   AGY_AT_HOME_PYTHON=/path/to/python3 ./install.sh
+#       Python 3.10+ for the CLI (default: /usr/bin/python3, or on macOS the first 3.10+ of
+#       python.org's, Homebrew's and PATH's python3).
 #
 # Safe to interrupt (Ctrl+C) and re-run: files are staged next to the target and swapped in place.
 set -e
@@ -20,7 +23,7 @@ cd "$(dirname "$0")"
 REPO_DIR="$(pwd)"
 
 usage() {
-  sed -n '2,17p' "./$(basename "$0")" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "./$(basename "$0")" | sed 's/^# \{0,1\}//'
 }
 
 RUN_SERVER=0
@@ -62,10 +65,50 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 2
 fi
 
-PY=/usr/bin/python3
-if ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
-  echo "AGY at Home needs /usr/bin/python3 version 3.10 or newer (found: $("$PY" --version 2>&1 || echo none))." >&2
+py_ok() { [ -x "$1" ] && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
+OS="$(uname -s)"
+if [ -n "${AGY_AT_HOME_PYTHON:-}" ]; then
+  PY="$AGY_AT_HOME_PYTHON"
+elif [ "$OS" = Darwin ] && ! py_ok /usr/bin/python3; then
+  # macOS ships Python 3.9 as /usr/bin/python3. Take a newer one: python.org's (root-owned) first,
+  # then Homebrew's, then whatever python3 is on PATH. The launchers' #! line names it.
+  PY=""
+  for cand in /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
+              /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)"; do
+    if [ -n "$cand" ] && py_ok "$cand"; then
+      PY="$cand"
+      break
+    fi
+  done
+  if [ -z "$PY" ]; then
+    echo "AGY at Home needs Python 3.10 or newer; macOS's /usr/bin/python3 is $(/usr/bin/python3 --version 2>&1 | cut -d' ' -f2)." >&2
+    echo "Install one (brew install python, or https://www.python.org/downloads/macos/), then run ./install.sh again." >&2
+    exit 1
+  fi
+else
+  PY=/usr/bin/python3
+fi
+if ! py_ok "$PY"; then
+  echo "AGY at Home needs $PY version 3.10 or newer (found: $("$PY" --version 2>&1 || echo none))." >&2
   exit 1
+fi
+case "$PY" in
+  *" "*) echo "error: the Python path can't contain spaces (it goes on the launchers' #! line): $PY" >&2; exit 1 ;;
+esac
+
+if [ "$OS" = Darwin ]; then
+  # macOS privacy protection (TCC) keeps the background server out of these folders.
+  lower_repo="$(printf '%s/' "$REPO_DIR" | tr '[:upper:]' '[:lower:]')"
+  lower_home="$(cd "$HOME" && pwd -P | tr '[:upper:]' '[:lower:]')"
+  for d in desktop documents downloads pictures movies music "library/mobile documents" library/cloudstorage; do
+    case "$lower_repo" in
+      "$lower_home/$d/"*)
+        echo "error: $REPO_DIR is in a folder macOS keeps background services out of (Desktop, Documents," >&2
+        echo "Downloads, iCloud Drive, ...), so the AGY at Home server could not run from it. Move the clone first:" >&2
+        echo "  mv \"$REPO_DIR\" ~/agy-at-home && cd ~/agy-at-home && ./install.sh" >&2
+        exit 1 ;;
+    esac
+  done
 fi
 
 if [ -z "${PREFIX:-}" ]; then
@@ -98,7 +141,7 @@ if [ "$USE_SUDO" -eq 1 ]; then
   else
     SUDO="sudo"
   fi
-  OWN="-o root -g root"
+  OWN="-o root -g $(id -gn root)"   # group root on Linux, wheel on macOS
 else
   echo "note: installing without sudo into $PREFIX."
   echo "      Root-owned install (the default) is safer: in full mode the model has no sudo"
@@ -125,6 +168,9 @@ cleanup() {
   if [ -n "${CONF_TMP:-}" ] && [ -e "$CONF_TMP" ]; then
     rm -f "$CONF_TMP" 2>/dev/null || true
   fi
+  if [ -n "${LAUNCHER_TMP:-}" ] && [ -e "$LAUNCHER_TMP" ]; then
+    rm -f "$LAUNCHER_TMP" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -146,14 +192,26 @@ if [ -d "$OLD_PKG" ]; then
   $SUDO rm -rf "$OLD_PKG"
 fi
 
+LAUNCHER_TMP=""
 for f in bin/agy-at-home bin/agy-at-home-inbox; do
   base="$(basename "$f")"
-  $SUDO install $OWN -m 755 "$f" "$BIN/$base$STAGE_BIN_SUFFIX"
+  src="$f"
+  if [ "$PY" != /usr/bin/python3 ]; then
+    # Point the #! line at the Python found above (the files say #!/usr/bin/python3 -I).
+    LAUNCHER_TMP="$(mktemp)"
+    sed "1s|^#!/usr/bin/python3 -I\$|#!$PY -I|" "$f" > "$LAUNCHER_TMP"
+    src="$LAUNCHER_TMP"
+  fi
+  $SUDO install $OWN -m 755 "$src" "$BIN/$base$STAGE_BIN_SUFFIX"
   $SUDO mv -f "$BIN/$base$STAGE_BIN_SUFFIX" "$BIN/$base"
+  if [ -n "$LAUNCHER_TMP" ]; then
+    rm -f "$LAUNCHER_TMP"
+    LAUNCHER_TMP=""
+  fi
 done
 
 echo "installed package in $LIB/agy_at_home"
-echo "installed commands in $BIN"
+echo "installed commands in $BIN (Python: $PY)"
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) echo "note: $BIN is not on your PATH; use the full path or add it to PATH." ;;
