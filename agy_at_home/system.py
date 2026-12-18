@@ -19,7 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
-from agy_at_home import config
+from agy_at_home import config, hostos
 
 SERVER_UNIT = "agy-at-home-server.service"   # always the literal unit server/install.sh writes,
 TUNNEL_UNIT = "agy-at-home-tunnel.service"   # never AGY_AT_HOME_SERVER_UNIT (that may name a foreign server)
@@ -173,29 +173,13 @@ def port_bindable(port: int) -> bool:
 
 
 def _ss_listener_info(port: int) -> tuple[bool, str, int | None]:
-    """Run `ss -ltnpH sport = :<port>`. Returns (ss_ran_ok, process_name, pid)."""
-    ss = shutil.which("ss")
-    if not ss:
-        return False, "", None
-    try:
-        r = subprocess.run(
-            [ss, "-ltnpH", "sport", "=", f":{port}"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False, "", None
-    if r.returncode != 0:
-        return False, "", None
-    for line in r.stdout.splitlines():
-        m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
-        if m:
-            return True, m.group(1), int(m.group(2))
-    return True, "", None
+    """Who listens on <port>: (lookup_ran_ok, process_name, pid). `ss` on Linux, `lsof` on macOS."""
+    return hostos.listener(port)
 
 
 def listener_info(port: int) -> tuple[str, int | None]:
-    """(process name, pid) listening on TCP <port> from `ss -ltnpH sport = :<port>`; ("", None) if
-    unknown (no ss, or the process belongs to another user)."""
+    """(process name, pid) listening on TCP <port>; ("", None) if unknown (no ss/lsof, or the
+    process belongs to another user)."""
     _, proc, pid = _ss_listener_info(port)
     return proc, pid
 

@@ -117,14 +117,16 @@ class PortHelpersTest(unittest.TestCase):
 
     def test_listener_info_parses_ss_output(self):
         ss_out = 'LISTEN 0 2048 127.0.0.1:8791 0.0.0.0:* users:(("vm-mcp",pid=4123,fd=7))\n'
-        with mock.patch("shutil.which", return_value="/usr/bin/ss"), \
+        with mock.patch.object(system.hostos, "IS_MACOS", False), \
+             mock.patch("shutil.which", return_value="/usr/bin/ss"), \
              mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout=ss_out)):
             self.assertEqual(system.listener_info(8791), ("vm-mcp", 4123))
 
     def test_listener_info_unknown_when_no_users_or_no_ss(self):
-        with mock.patch("shutil.which", return_value=None):
+        with mock.patch.object(system.hostos, "IS_MACOS", False), mock.patch("shutil.which", return_value=None):
             self.assertEqual(system.listener_info(8791), ("", None))
-        with mock.patch("shutil.which", return_value="/usr/bin/ss"), \
+        with mock.patch.object(system.hostos, "IS_MACOS", False), \
+             mock.patch("shutil.which", return_value="/usr/bin/ss"), \
              mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout="LISTEN 0 128 127.0.0.1:8791 0.0.0.0:*\n")):
             self.assertEqual(system.listener_info(8791), ("", None))
 
