@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 .agy-at-home/
 workspace/
+.DS_Store
