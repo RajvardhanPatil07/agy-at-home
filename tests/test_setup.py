@@ -7,6 +7,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +25,9 @@ import agy_at_home
 from agy_at_home import bridge, config, setup, system
 
 CLI = Path(__file__).resolve().parent.parent / "bin" / "agy-at-home"
+# Run the launcher with the interpreter running the tests: its #!/usr/bin/python3 line is
+# rewritten at install time, and macOS ships Python 3.9 there.
+RUN_CLI = [sys.executable, "-I", str(CLI)]
 
 
 class SetupTest(unittest.TestCase):
@@ -142,7 +146,7 @@ class SetupTest(unittest.TestCase):
             NO_COLOR="1",
         )
         r = subprocess.run(
-            [str(CLI), "setup"],
+            [*RUN_CLI, "setup"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

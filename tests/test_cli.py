@@ -4,6 +4,7 @@ Run: python3 -m unittest tests.test_cli -v
 """
 import os
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -14,6 +15,9 @@ os.environ["AGY_AT_HOME_SERVER_UNIT"] = "agyh-test-no-such-unit"
 os.environ["AGY_AT_HOME_SERVER_ENV"] = "/nonexistent/agy-at-home-test/server.env"
 
 CLI = Path(__file__).resolve().parent.parent / "bin" / "agy-at-home"
+# Run the launcher with the interpreter running the tests: its #!/usr/bin/python3 line is
+# rewritten at install time, and macOS ships Python 3.9 there.
+RUN_CLI = [sys.executable, "-I", str(CLI)]
 
 FAKE_BRIDGE = textwrap.dedent("""\
     #!/bin/bash
@@ -64,7 +68,7 @@ class CLITest(unittest.TestCase):
         if "input" not in kwargs:
             kwargs["stdin"] = subprocess.DEVNULL   # like an agent harness; a test runner's pipe must not be read
         return subprocess.run(
-            [str(CLI), *args],
+            [*RUN_CLI, *args],
             capture_output=True,
             text=True,
             env=self.env,
@@ -192,7 +196,7 @@ class CLITest(unittest.TestCase):
         env = dict(self.env, AGY_AT_HOME_CONFIG=str(conf))
         env.pop("AGY_AT_HOME_MODEL", None)
         r = subprocess.run(
-            [str(CLI), "ask", "-C", str(self.proj), "hello"],
+            [*RUN_CLI, "ask", "-C", str(self.proj), "hello"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -204,7 +208,7 @@ class CLITest(unittest.TestCase):
 
         # Explicit -m code overrides AGY_AT_HOME_MODEL
         r2 = subprocess.run(
-            [str(CLI), "ask", "-C", str(self.proj), "-m", "code", "hello"],
+            [*RUN_CLI, "ask", "-C", str(self.proj), "-m", "code", "hello"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

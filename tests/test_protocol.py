@@ -5,6 +5,7 @@ Run: python3 -m unittest tests.test_protocol -v
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import textwrap
 import threading
@@ -12,6 +13,9 @@ import unittest
 from pathlib import Path
 
 AGENT = Path(__file__).resolve().parent.parent / "bin" / "agy-at-home"
+# Run the launcher with the interpreter running the tests: its #!/usr/bin/python3 line is
+# rewritten at install time, and macOS ships Python 3.9 there.
+RUN_AGENT = [sys.executable, "-I", str(AGENT)]
 
 FAKE_BRIDGE = textwrap.dedent("""\
     #!/bin/bash
@@ -45,7 +49,7 @@ FAKE_BRIDGE = textwrap.dedent("""\
 class Agent:
     def __init__(self, env):
         self.p = subprocess.Popen(
-            [str(AGENT), "acp"],
+            [*RUN_AGENT, "acp"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -286,15 +290,15 @@ class ProtocolTest(unittest.TestCase):
             AGY_AT_HOME_SERVER_DIR=str(self.tmp / "server"),
             NO_COLOR="1",
         )
-        doc = subprocess.run([str(AGENT), "doctor"], capture_output=True, text=True, env=env, timeout=120)
+        doc = subprocess.run([*RUN_AGENT, "doctor"], capture_output=True, text=True, env=env, timeout=120)
         self.assertEqual(doc.returncode, 1, doc.stdout + doc.stderr)
         self.assertIn("server isn't installed", doc.stdout)
         self.assertIn("FAIL", doc.stdout)
-        conf = subprocess.run([str(AGENT), "config", "t3"], capture_output=True, text=True, env=env)
+        conf = subprocess.run([*RUN_AGENT, "config", "t3"], capture_output=True, text=True, env=env)
         self.assertEqual(conf.returncode, 0)
         self.assertIn('"commandPath": "%s"' % AGENT, conf.stdout)
         self.assertIn('"acp"', conf.stdout)
-        bad = subprocess.run([str(AGENT), "nonsense"], capture_output=True, text=True, env=env)
+        bad = subprocess.run([*RUN_AGENT, "nonsense"], capture_output=True, text=True, env=env)
         self.assertEqual(bad.returncode, 2)
 
 
