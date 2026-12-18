@@ -45,14 +45,25 @@ agy-at-home config t3                     # prints the T3 Code provider entry (o
 
 `PREFIX=~/.local ./install.sh` installs without sudo into `~/.local/lib/agy-at-home` and `~/.local/bin`. Root-owned is the default because in full mode the model has no sudo and cannot replace files under `/usr/local`. For scripted/manual setup details, see [docs/setup.md](docs/setup.md).
 
-Requirements: Linux with systemd, Python 3.10+ for the agent/CLI (standard library only), `uv` (Python 3.12+) and `bubblewrap` for the server, Node.js 18+ for `agent-browser`, a Chromium-based browser, and a personal Google account (18+, US, Gemini Apps History on, English) with custom connectors in the Gemini web app. Without a paid Google AI plan, only `auto` mode is available (no Task mode); the default model, `best`, uses Auto on such accounts by itself.
+Requirements: Linux with systemd, or macOS (see [docs/macos.md](docs/macos.md)), Python 3.10+ for the agent/CLI (standard library only), `uv` (Python 3.12+) for the server, `bubblewrap` on Linux (macOS uses its built-in `sandbox-exec`), Node.js 18+ for `agent-browser`, a Chromium-based browser, and a personal Google account (18+, US, Gemini Apps History on, English) with custom connectors in the Gemini web app. Without a paid Google AI plan, only `auto` mode is available (no Task mode); the default model, `best`, uses Auto on such accounts by itself.
+
+### On a Mac
+
+The same two commands work. Clone into a folder outside Desktop, Documents, Downloads and iCloud Drive (macOS keeps background services out of those), and have a Python 3.10+ installed (`brew install python`):
+
+```bash
+git clone https://github.com/Wizhill05/agy-at-home.git ~/agy-at-home && cd ~/agy-at-home
+./install.sh
+```
+
+The server runs as a launchd agent, the model's commands run under Seatbelt (`sandbox-exec`), and setup installs what's missing with Homebrew and uses the Tailscale app for Funnel. [docs/macos.md](docs/macos.md) has the details and the differences in the sandbox.
 
 ## Let an agent set it up
 
 Paste this prompt into any coding agent (opencode free models, Claude Code, Codex, etc.):
 
 ```text
-Set up AGY at Home on this Linux machine. Follow these steps in order. Do only what they say.
+Set up AGY at Home on this Linux machine or Mac. Follow these steps in order. Do only what they say.
 
 1. Run this (it can take a few minutes; allow at least 10 minutes for the command):
    cd ~ && (test -d agy-at-home || git clone https://github.com/Wizhill05/agy-at-home.git) && cd agy-at-home && git pull --ff-only && AGY_AT_HOME_AGENT=1 ./install.sh --yes
@@ -187,7 +198,7 @@ Settings live in `~/.config/agy-at-home/config` as `KEY=VALUE` lines, or in the 
 | `AGY_AT_HOME_PATH` | | Folders prepended to `PATH` (for clients with a short `PATH`) |
 | `AGY_AT_HOME_CACHE` | `~/.cache/agy-at-home` | Saved sessions, `active/` markers, `cli-last/` and `agent.log` |
 | `AGY_AT_HOME_BRIDGE` | `python3 -I <package>/bridge.py` | Bridge command (split on spaces) |
-| `AGY_AT_HOME_SERVER_UNIT` | `agy-at-home-server` | Server systemd user unit name |
+| `AGY_AT_HOME_SERVER_UNIT` | `agy-at-home-server` | Server systemd user unit name (launchd agent label on macOS) |
 | `AGY_AT_HOME_SERVER_DIR` | Unit's `WorkingDirectory` | Path to the `server/` folder |
 | `AGY_AT_HOME_SERVER_ENV` | Unit's `EnvironmentFile` or `~/.config/agy-at-home/server.env` | Server environment file |
 | `AGY_AT_HOME_ACTIVITY` | `<server STATE_DIR>/activity.jsonl` | Server activity log |
@@ -199,10 +210,10 @@ Settings live in `~/.config/agy-at-home/config` as `KEY=VALUE` lines, or in the 
 | `AGY_AT_HOME_ACCOUNT` | Browser default | Expected Google account email |
 | `AGY_AT_HOME_CONNECTOR` | `AGY at Home` | Connector name in the web app's `@` menu |
 | `AGY_AT_HOME_CDP_PORT` | `9226` | Browser DevTools debugging port |
-| `AGY_AT_HOME_BROWSER` | First installed of Chrome, Chromium, Brave, Edge, or Vivaldi on `PATH` | Browser binary to launch (name on `PATH` or full path) |
+| `AGY_AT_HOME_BROWSER` | First installed of Chrome, Chromium, Brave, Edge, or Vivaldi on `PATH` (on macOS, in `/Applications`) | Browser binary to launch (name on `PATH` or full path; on macOS also an app name like `Brave Browser`) |
 | `AGY_AT_HOME_BROWSER_PROFILE` | `~/.config/agy-at-home/browser-profile` | Dedicated browser profile directory |
 | `AGY_AT_HOME_BROWSER_ARGS` | | Extra browser flags (space-separated) |
-| `AGY_AT_HOME_DISPLAY` | | X display for the browser (for example `:99` on headless servers) |
+| `AGY_AT_HOME_DISPLAY` | | X display for the browser (for example `:99` on headless Linux servers) |
 | `AGY_AT_HOME_AGENT_BROWSER` | `agent-browser` | `agent-browser` command |
 | `AGY_AT_HOME_STRIP_PROXY` | off | Set to `1` to clear `http(s)_proxy` before launching the browser |
 
@@ -239,7 +250,7 @@ Once a browser is listening on `AGY_AT_HOME_CDP_PORT` (default `9226`), `setup`,
 
 ## Security
 
-In full mode, the model can read, modify and delete files your user account can access, and run commands with network access (including `localhost`). The server runs commands under `bubblewrap` with `no_new_privs` (no sudo), hides `server/`, `STATE_DIR`, `~/.config/agy-at-home` and `~/.cloudflared`, and mounts startup and `PATH` directories read-only.
+In full mode, the model can read, modify and delete files your user account can access, and run commands with network access (including `localhost`). The server runs commands under `bubblewrap` with `no_new_privs` (no sudo) on Linux, or under a Seatbelt profile that blocks sudo, launchctl, `osascript` and `open` on macOS. It hides `server/`, `STATE_DIR`, `~/.config/agy-at-home` and `~/.cloudflared`, and makes startup and `PATH` directories read-only. See [How the sandbox differs](docs/macos.md#how-the-sandbox-differs) for what Seatbelt can't do that bubblewrap can.
 
 Use a VM, a spare machine, a dedicated user account, or sandboxed mode (`./install.sh --server <url> ~/projects`). Read [docs/server.md](docs/server.md#security) before running in full mode.
 
