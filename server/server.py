@@ -45,6 +45,34 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from mcp.types import ToolAnnotations
 
+
+def _load_env_file() -> None:
+    """Read the settings file named by AGY_AT_HOME_ENV_FILE into the environment.
+
+    systemd reads server.env itself (EnvironmentFile=). launchd has no such option, so the macOS
+    agent only passes the file's path and the server reads it here, before any setting is used.
+    Same format: KEY=VALUE lines, '#' comments, optional matching quotes. The file wins over the
+    inherited environment, as it does under systemd (launchd's default PATH is minimal)."""
+    path = os.environ.get("AGY_AT_HOME_ENV_FILE")
+    if not path:
+        return
+    try:
+        lines = Path(path).expanduser().read_text().splitlines()
+    except OSError as e:
+        raise SystemExit(f"agy-at-home-server: can't read settings file {path}: {e}")
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (x.strip() for x in line.split("=", 1))
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            os.environ[key] = value
+
+
+_load_env_file()
+
 HERE = Path(__file__).resolve().parent
 FULL = os.environ.get("ACCESS") == "full"  # full: whole filesystem, unsandboxed shell, network
 HOME = os.path.expanduser("~")
