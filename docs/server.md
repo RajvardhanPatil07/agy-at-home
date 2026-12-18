@@ -17,21 +17,21 @@ You can run this server as part of the full AGY at Home setup (see [docs/setup.m
 | `write_file` | Create or overwrite a file |
 | `edit_file` | Replace text in a file |
 | `run_command` | Run a bash command (max 600 s), with network |
-| `start_background` | Start a long-running process (dev server, tunnel, watcher) as a systemd user unit (`agy-at-home-bg-<name>`), full mode only |
-| `stop_background` | Stop a background unit, full mode only |
+| `start_background` | Start a long-running process (dev server, tunnel, watcher) as a systemd user unit (`agy-at-home-bg-<name>`), or on macOS a detached process logging to `~/Library/Logs/agy-at-home-background/`, full mode only |
+| `stop_background` | Stop a background process, full mode only |
 
 The server writes every tool call to `<STATE_DIR>/activity.jsonl` (mode 600, rotated to `activity.jsonl.1` above 5 MB).
 
 ## Modes
 
 - **Full** (`ACCESS=full`): whole-filesystem access, a normal shell with network access, and background processes. No sudo. The server's own folder (`server/`), `STATE_DIR`, `~/.config/agy-at-home` and other sensitive paths are protected (see [Security](#security)).
-- **Sandboxed** (`WORKSPACE=/some/folder`): the model sees one folder only, mounted at `/workspace`. Commands run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with read-only `/usr` and `/etc`, a private `/tmp` and home, and no network unless `ALLOW_NETWORK=1`. Use sandboxed mode if one folder is enough.
+- **Sandboxed** (`WORKSPACE=/some/folder`): the model sees one folder only, mounted at `/workspace`. Commands run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with read-only `/usr` and `/etc`, a private `/tmp` and home, and no network unless `ALLOW_NETWORK=1`. Use sandboxed mode if one folder is enough. On macOS the sandbox is a deny-by-default Seatbelt profile and the model sees the folder under its real path ([docs/macos.md](macos.md#how-the-sandbox-differs)).
 
 ## Requirements
 
-- Linux with systemd user services (for `install.sh`; you can run `server.py` by hand without systemd)
+- Linux with systemd user services, or macOS with launchd (for `install.sh`; you can run `server.py` by hand without either)
 - [uv](https://docs.astral.sh/uv/) (manages Python 3.12+ and dependencies `mcp` and `uvicorn`)
-- `bubblewrap` (`sudo apt install bubblewrap`)
+- `bubblewrap` on Linux (`sudo apt install bubblewrap`); macOS uses its built-in `/usr/bin/sandbox-exec`
 - A stable public **HTTPS** URL that reaches `127.0.0.1:8791`. Chat apps connect from their own cloud, so `localhost` is not enough. See [Getting a public URL](#getting-a-public-url).
 
 ## Quick start
@@ -66,6 +66,8 @@ agy-at-home server stop              # stop and disable the service (and tunnel)
 ```
 
 Run `sudo loginctl enable-linger $USER` once if the service should start at boot without you logged in.
+
+On macOS, `server/install.sh` writes `~/Library/LaunchAgents/agy-at-home-server.plist` (and `agy-at-home-tunnel.plist`) instead, loads it with `launchctl bootstrap`, and logs to `~/Library/Logs/agy-at-home/`. The agent passes the settings file in `AGY_AT_HOME_ENV_FILE`, and `server.py` reads it. launchd runs the server while you are logged in; see [docs/macos.md](macos.md#keeping-it-reachable).
 
 Running without systemd:
 
@@ -147,7 +149,8 @@ Set in `~/.config/agy-at-home/server.env` (or in the environment when running `s
 - **Process isolation in full mode.** Commands run under `bwrap` with `no_new_privs` (no sudo or setuid escalation), in their own PID namespace (they cannot see or signal the server), and without nested user namespaces (they cannot undo the mounts).
 - **Hidden paths.** Hidden from both file tools and shell commands: `server/` (the server code), `STATE_DIR` (passphrase, OAuth tokens and activity log), the entire `~/.config/agy-at-home` folder (agent config, `server.env` and the browser profile with Google cookies), `~/.cloudflared`, `/run/user/<uid>` (systemd and D-Bus sockets), and Docker and LXD sockets.
 - **Read-only paths.** Mounted read-only so the model cannot plant code that runs later outside the sandbox: `~/.config/systemd`, `~/.config/environment.d`, `~/.config/autostart`, `~/.ssh`, `~/.gitconfig`, `~/.config/git`, shell startup files (bash, zsh, fish), X session files, `~/.local/bin`, `~/bin`, and every folder inside your home on the server's `PATH` (`~/.cargo/bin`, `~/.bun/bin`, and similar). Tools like `pip install --user`, `uv tool install` and `cargo install` cannot write there unless you opt in with `AGY_AT_HOME_WRITABLE`. Parent directories above protected paths are mount points inside the sandbox so they cannot be renamed away.
-- **Trusted system binaries.** The server invokes `bwrap`, `systemd-run`, `systemctl` and `journalctl` from root-owned system folders only, never from its `PATH`.
+- **Trusted system binaries.** The server invokes `bwrap`, `systemd-run`, `systemctl` and `journalctl` (on macOS `sandbox-exec`, `bash`, `ps` and `getconf`) from root-owned system folders only, never from its `PATH`.
+- **macOS.** The same protections are written as a Seatbelt profile. It also blocks `sudo`, `launchctl`, `osascript` and `open`, and signals to processes outside the sandbox. File tools compare protected paths case- and normalization-insensitively, as APFS does. [docs/macos.md](macos.md#how-the-sandbox-differs) lists the extra protected paths and the limits.
 - **Symlink and device protection.** File tools do not follow symlinks to files and verify the opened file descriptor, blocking symlink swaps to hidden or read-only paths (or outside `WORKSPACE` in sandboxed mode). `/proc`, `/sys` and `/dev` are blocked in file tools.
 - **Consent page.** Shows the requesting client and host, and cannot be framed. Because dynamic registration is open, anyone can send you a link to your consent page: only enter the passphrase when you started the connection yourself.
 
@@ -178,7 +181,7 @@ uv run --no-project --with httpx python tests/e2e_server.py \
 kill "$SERVER_PID"
 ```
 
-Use mode `sandbox` (starting the server with `WORKSPACE=/some/folder` instead of `ACCESS=full`) to test sandboxed mode.
+Use mode `sandbox` (starting the server with `WORKSPACE=/some/folder` instead of `ACCESS=full`) to test sandboxed mode. The same commands work on macOS, where the test checks the launchd and Seatbelt protections instead of the systemd ones.
 
 ## License
 

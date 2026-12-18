@@ -1,6 +1,6 @@
 # Setting up AGY at Home
 
-This guide takes a fresh Linux machine to a working **AGY at Home** setup in your terminal and ACP client.
+This guide takes a fresh Linux machine or Mac to a working **AGY at Home** setup in your terminal and ACP client. On a Mac, also read [docs/macos.md](macos.md) for what differs.
 
 Everything lives in one repo (`Wizhill05/agy-at-home`), with four parts that build on each other:
 
@@ -24,7 +24,7 @@ Everything lives in one repo (`Wizhill05/agy-at-home`), with four parts that bui
 
 You need:
 
-- **A Linux machine with systemd.** A VM or spare machine is best: in full mode, the model can do anything your user account can do. Read [Security in docs/server.md](server.md#security). macOS and Windows are not supported because the server needs systemd and `bubblewrap`.
+- **A Linux machine with systemd, or a Mac.** A VM or spare machine is best: in full mode, the model can do anything your user account can do. Read [Security in docs/server.md](server.md#security). On a Mac, the server runs as a launchd agent with a Seatbelt sandbox; see [docs/macos.md](macos.md). Windows is not supported.
 - **A Google account that supports custom connectors.** Per Google's requirements for Gemini custom connectors:
   - Personal Google account (not a Google Workspace work or school account)
   - Age 18+
@@ -54,7 +54,7 @@ cd ~/agy-at-home
 
 Press Enter to accept each default. On a fresh run, **`agy-at-home setup`** prints a short overview (about 5 minutes; only three things require a browser: Tailscale login/Funnel approval, Google sign-in, and adding the connector in Gemini) and walks through 7 steps:
 
-1. **Requirements** (`requirements`) — checks Python 3.10+, Node.js 18+, `agent-browser`, `uv`, `bubblewrap`, systemd user session, a Chromium-based browser (and `Xvfb` on headless machines). If anything is missing, prints the exact commands and asks once: `Install what's missing now? [Y/n]`, runs them (using `sudo` only where needed), and re-checks automatically.
+1. **Requirements** (`requirements`) — checks Python 3.10+, Node.js 18+, `agent-browser`, `uv`, `bubblewrap`, systemd user session, a Chromium-based browser (and `Xvfb` on headless machines). On macOS it checks launchd and `sandbox-exec` instead of systemd and `bubblewrap`, and installs with Homebrew. If anything is missing, prints the exact commands and asks once: `Install what's missing now? [Y/n]`, runs them (using `sudo` only where needed), and re-checks automatically.
 2. **Access & public URL** (`access_url`) — picks a free local port (starting at `8791`, moving to `8792+` if another program holds it), then offers the recommended default:
    ```text
    Recommended: full access (the model can read/edit files and run commands as you, never sudo)
@@ -62,7 +62,7 @@ Press Enter to accept each default. On a fresh run, **`agy-at-home setup`** prin
    Press Enter to use this, or type c to choose: 
    ```
    Typing `c` lets you pick sandboxed mode or another tunnel (Cloudflare named tunnel, ngrok static domain, custom reverse proxy, or a temporary Cloudflare quick tunnel). For Tailscale, setup asks once before running any root steps (`install Tailscale`, `start tailscaled`, `let <user> manage Tailscale without sudo`), runs `tailscale up` (streaming any login URL), and enables Funnel on an unused HTTPS port (`443`, `8443`, or `10000`) without touching other services.
-3. **MCP server** (`server`) — re-checks the port (updating the tunnel automatically if it changed), runs `server/install.sh` (resetting any failed state first), verifies local and public `/health`, and offers `loginctl enable-linger` via `sudo`.
+3. **MCP server** (`server`) — re-checks the port (updating the tunnel automatically if it changed), runs `server/install.sh` (resetting any failed state first), verifies local and public `/health`, and offers `loginctl enable-linger` via `sudo`. On macOS the server is a launchd agent that starts at login; setup reminds you to keep the Mac awake instead.
 4. **Google sign-in** (`sign_in`) — opens `https://gemini.google.com` in the bridge browser. On headless machines, setup starts a virtual display (`agy-at-home-display.service`, Xvfb on `:99`), saves `AGY_AT_HOME_DISPLAY=:99` in `~/.config/agy-at-home/config`, and prints `x11vnc` + SSH tunnel instructions so you can view it. If already signed in, asks `Signed in as you@gmail.com. Use this account? [Y/n]`; otherwise waits for you to sign in, detects the account, probes it, and saves `AGY_AT_HOME_ACCOUNT`.
 5. **Plan check** (`plan`) — reuses the account probe to check available modes and Task mode, and saves `AGY_AT_HOME_MODEL=best` (Neon on a paid plan, Auto otherwise, checked every chat).
 6. **Connect Gemini (your part)** (`connector`) — opens `<url_prefix>/customize/connectors` in the bridge browser, copies `<public-url>/mcp` to the clipboard, and prints the six screens and your passphrase:
