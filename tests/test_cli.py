@@ -166,7 +166,7 @@ class CLITest(unittest.TestCase):
 
     def test_server_start_and_restart_run_reset_failed_first(self):
         from unittest import mock
-        from agy_at_home import cli
+        from agy_at_home import cli, services
 
         calls: list[list[str]] = []
 
@@ -176,6 +176,7 @@ class CLITest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, rc, "", "")
 
         with (
+            mock.patch.object(services, "BACKEND", "systemd"),
             mock.patch.object(cli.config, "server_install", return_value={"unit": "agy-at-home-server"}),
             mock.patch("subprocess.run", side_effect=fake_run),
         ):

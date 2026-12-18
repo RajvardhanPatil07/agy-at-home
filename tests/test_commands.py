@@ -573,6 +573,7 @@ class TunnelConfigLogsCompletionVersionTest(unittest.TestCase):
             mock.patch.object(config, "server_install", return_value=fake_srv),
             mock.patch.object(setup, "load_state", return_value={"answers": {"tunnel_type": "cloudflare"}}),
             mock.patch.object(commands, "_systemd_unit_exists", return_value=True),
+            mock.patch.object(commands.services, "BACKEND", "systemd"),
             mock.patch("subprocess.run", side_effect=fake_run),
         ):
             rc, _, _ = _run_main(["tunnel", "up"])
@@ -599,8 +600,24 @@ class TunnelConfigLogsCompletionVersionTest(unittest.TestCase):
             self.assertEqual(rc_e, 0)
             mock_run.assert_called_once_with(["true", str(self.conf)])
 
+    def test_logs_server_on_macos_tails_the_agent_log(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        log = home / "Library" / "Logs" / "agy-at-home" / "agy-at-home-server.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("started\n")
+        with (
+            mock.patch.object(commands.services, "BACKEND", "launchd"),
+            mock.patch.object(commands.services.Path, "home", return_value=home),
+            mock.patch.object(config, "server_install", return_value={"unit": "agy-at-home-server"}),
+            mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as mock_run,
+        ):
+            rc, _, _ = _run_main(["logs", "server", "-n", "25", "-f"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.args[0], ["tail", "-n", "25", "-F", str(log)])
+
     def test_logs_server_browser_setup(self) -> None:
         with (
+            mock.patch.object(commands.services, "BACKEND", "systemd"),
             mock.patch.object(config, "server_install", return_value={"unit": "agy-at-home-server"}),
             mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as mock_run,
         ):

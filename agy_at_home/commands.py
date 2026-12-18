@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from agy_at_home import VERSION, config, doctor, hostos, setup, system
+from agy_at_home import VERSION, config, doctor, hostos, services, setup, system
 
 
 # ---------------------------------------------------------------- helpers
@@ -81,29 +81,11 @@ def _find_bridge_browser_pids(profile: Path, cdp_port: str) -> list[int]:
 
 
 def _systemd_is_active(unit: str) -> str:
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "is-active", unit],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        return r.stdout.strip() or "inactive"
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
+    return services.is_active(unit)
 
 
 def _systemd_unit_exists(unit: str) -> bool:
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "cat", unit],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        return r.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return services.exists(unit)
 
 
 def _tunnel_unit_name(server_unit: str) -> str:
@@ -894,8 +876,7 @@ def cmd_tunnel(argv: list[str]) -> int:
             return _tailscale_up(ts, info["public_url"])
         if t_type == "cloudflare":
             unit = info["tunnel_unit"] or _tunnel_unit_name(config.server_install()["unit"])
-            subprocess.run(["systemctl", "--user", "reset-failed", unit], capture_output=True)
-            return subprocess.run(["systemctl", "--user", "restart", unit]).returncode
+            return services.restart([unit])
         print(
             f"agy-at-home tunnel up: no managed tunnel to start (type: {t_type}). "
             "Run `agy-at-home setup --from access_url` to configure one.",
@@ -1041,24 +1022,17 @@ def cmd_server(argv: list[str]) -> int:
     info = config.server_install()
     unit = info["unit"]
     tunnel = _tunnel_unit_name(unit)
-    units = [unit] + (
-        [tunnel]
-        if subprocess.run(["systemctl", "--user", "cat", tunnel], capture_output=True).returncode == 0
-        else []
-    )
+    units = [unit] + ([tunnel] if services.exists(tunnel) else [])
     if sub == "status":
-        return subprocess.run(["systemctl", "--user", "status", "--no-pager", *units, *rest]).returncode
+        return services.status(units, rest)
     if sub == "start":
-        subprocess.run(["systemctl", "--user", "reset-failed", *units], capture_output=True)
-        return subprocess.run(["systemctl", "--user", "enable", "--now", *units]).returncode
+        return services.start(units)
     if sub == "stop":
-        return subprocess.run(["systemctl", "--user", "disable", "--now", *units]).returncode
+        return services.stop(units)
     if sub == "restart":
-        subprocess.run(["systemctl", "--user", "reset-failed", *units], capture_output=True)
-        return subprocess.run(["systemctl", "--user", "restart", *units]).returncode
+        return services.restart(units)
     if sub == "logs":
-        args = [a for u in units for a in ("-u", u)]
-        return subprocess.run(["journalctl", "--user", *args, "-n", "60", "--no-pager", *rest]).returncode
+        return _run_foreground(services.logs_argv(units, 60, extra=rest))
     if sub == "passphrase":
         state_dir = config.server_state_dir(info)
         pfile = state_dir / "passphrase"
@@ -1071,7 +1045,7 @@ def cmd_server(argv: list[str]) -> int:
                 os.write(fd, new_pass.encode("utf-8"))
             finally:
                 os.close(fd)
-            return subprocess.run(["systemctl", "--user", "restart", unit]).returncode
+            return services.restart([unit])
         try:
             print(pfile.read_text().strip())
             return 0
@@ -1114,13 +1088,7 @@ def cmd_logs(argv: list[str]) -> int:
 
     if args.target == "server":
         info = config.server_install()
-        unit = info["unit"]
-        cmd = ["journalctl", "--user", "-u", unit, "-n", str(args.lines)]
-        if args.follow:
-            cmd.append("-f")
-        else:
-            cmd.append("--no-pager")
-        return _run_foreground(cmd)
+        return _run_foreground(services.logs_argv([info["unit"]], args.lines, follow=args.follow))
 
     if args.target == "browser":
         from agy_at_home import bridge
