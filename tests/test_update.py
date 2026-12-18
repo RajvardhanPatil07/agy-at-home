@@ -245,6 +245,11 @@ class TestPrefixDetection(unittest.TestCase):
 
 
 class TestAgentModeAndSudo(unittest.TestCase):
+    def setUp(self) -> None:
+        p = mock.patch.object(update.services, "BACKEND", "systemd")
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_agent_mode_needs_sudo_exits_10_with_quoted_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             clone = Path(tmp) / "dir with spaces"
@@ -267,6 +272,23 @@ class TestAgentModeAndSudo(unittest.TestCase):
             self.assertIn(expected_cmd, text)
             self.assertIn("NEEDS SUDO", text)
 
+    def test_agent_mode_needs_sudo_on_macos_restarts_the_launchd_agent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "src"
+            clone.mkdir()
+            (clone / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            out = io.StringIO()
+            with (
+                mock.patch.object(update.services, "BACKEND", "launchd"),
+                mock.patch.object(update.system, "can_sudo_noninteractive", return_value=False),
+                mock.patch.object(update.config, "server_install", return_value={"unit": "agy-at-home-server", "env": {}}),
+                redirect_stdout(out),
+            ):
+                rc = update._reinstall(clone, prefix=None, agent=True)
+            self.assertEqual(rc, 10)
+            self.assertIn("./install.sh --yes && launchctl kickstart -k gui/$(id -u)/agy-at-home-server",
+                          out.getvalue())
+
     def test_custom_prefix_reinstalls_without_sudo_in_agent_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             clone = Path(tmp) / "src"
@@ -286,6 +308,11 @@ class TestAgentModeAndSudo(unittest.TestCase):
 
 
 class TestServerRestart(unittest.TestCase):
+    def setUp(self) -> None:
+        p = mock.patch.object(update.services, "BACKEND", "systemd")
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_server_not_restarted_when_inactive(self) -> None:
         with (
             mock.patch.object(update.shutil, "which", return_value="/usr/bin/systemctl"),

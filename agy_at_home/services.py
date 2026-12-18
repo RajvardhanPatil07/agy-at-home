@@ -137,6 +137,12 @@ def _launchd_state(fields: dict[str, str] | None) -> str:
 # ---------------------------------------------------------------- queries
 
 
+def manager_installed() -> bool:
+    """Whether systemctl (Linux) or launchctl (macOS) is on PATH. available() also checks that
+    it works for this user."""
+    return bool(shutil.which("launchctl" if BACKEND == "launchd" else "systemctl"))
+
+
 def available() -> tuple[bool, str]:
     """Whether this machine can run our services, with a one-line reason."""
     if BACKEND == "launchd":
@@ -442,4 +448,4 @@ def try_restart_hint(unit: str) -> str:
     """Shell command a user can run to restart the unit if it is running."""
     if BACKEND == "launchd":
         return f"launchctl kickstart -k gui/$(id -u)/{label(unit)}"
-    return f"systemctl --user try-restart {unit}"
+    return f"systemctl --user try-restart {shlex.quote(unit)}"

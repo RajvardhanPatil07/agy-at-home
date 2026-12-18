@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -19,7 +18,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from agy_at_home import VERSION, config, setup, system
+from agy_at_home import VERSION, config, services, setup, system
 
 REPO_OWNER = "Wizhill05"
 REPO_NAME = "agy-at-home"
@@ -445,10 +444,9 @@ def _reinstall(clone_dir: Path, prefix: str | None, *, agent: bool) -> int:
         if agent and not system.can_sudo_noninteractive():
             qdir = _shell_single_quote(str(clone_dir))
             print("AGY-AT-HOME UPDATE: NEEDS SUDO")
-            unit = shlex.quote(_server_unit())
             print("Tell the user: run this command in your own terminal:")
-            # try-restart only restarts the server if it is running, so the new code is live.
-            print(f"cd {qdir} && ./install.sh --yes && systemctl --user try-restart {unit}")
+            # This restarts the server only if it is running, so the new code is live.
+            print(f"cd {qdir} && ./install.sh --yes && {services.try_restart_hint(_server_unit())}")
             print("Then run again: agy-at-home update --agent")
             return EXIT_NEEDS_SUDO
         if agent:
@@ -471,7 +469,8 @@ def _reinstall(clone_dir: Path, prefix: str | None, *, agent: bool) -> int:
 
 
 def _server_unit(info: dict | None = None) -> str:
-    """The server's systemd unit: AGY_AT_HOME_SERVER_UNIT if set, else agy-at-home-server.service."""
+    """The server's unit: AGY_AT_HOME_SERVER_UNIT if set, else agy-at-home-server.service (on macOS
+    services drops the suffix to get the launchd label)."""
     if info is None:
         info = config.server_install()
     unit = str(info.get("unit") or system.SERVER_UNIT)
@@ -489,24 +488,14 @@ def _restart_server_if_active(
     """
     info = config.server_install()
     unit = _server_unit(info)
-    if not shutil.which("systemctl") or not setup._unit_active(unit):
+    if not services.manager_installed() or not setup._unit_active(unit):
         return False, True
 
-    print(f"Restarting {unit}...")
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "restart", unit],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"FAIL: could not restart {unit}: {e}", file=sys.stderr)
-        return True, False
-
+    print(f"Restarting {services.display_name(unit)}...")
+    r = services.restart_quiet(unit, timeout=30)
     if r.returncode != 0:
         err = (r.stderr or r.stdout).strip()
-        print(f"FAIL: systemctl --user restart {unit} failed: {err}", file=sys.stderr)
+        print(f"FAIL: could not restart {services.display_name(unit)}: {err}", file=sys.stderr)
         return True, False
 
     raw_port = info.get("env", {}).get("PORT", str(system.DEFAULT_PORT))
