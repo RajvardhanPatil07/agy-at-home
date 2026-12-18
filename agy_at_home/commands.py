@@ -223,7 +223,8 @@ def _same_browser(binary: str | None, running_exe: str | None) -> bool:
     if not binary or not running_exe:
         return False
     target = os.path.realpath(binary)
-    if target == running_exe:
+    real_exe = os.path.realpath(running_exe)
+    if target == real_exe:
         return True
     try:
         with open(target, "rb") as f:
@@ -232,8 +233,8 @@ def _same_browser(binary: str | None, running_exe: str | None) -> bool:
         return False
     if not head.startswith(b"#!"):
         return False
-    folder = os.path.dirname(running_exe)
-    return os.path.dirname(target) == folder or folder.encode() in head
+    folders = {os.path.dirname(running_exe), os.path.dirname(real_exe)}
+    return os.path.dirname(target) in folders or any(f.encode() in head for f in folders)
 
 
 def _chats_running() -> int:
