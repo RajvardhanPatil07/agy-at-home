@@ -396,7 +396,9 @@ def detect_install_prefix(package_dir: Path | None = None) -> str | None:
     Returns None for the default /usr/local root-owned install (or a direct source checkout),
     and the PREFIX path string (e.g. '/home/user/.local') for a custom-PREFIX install.
     """
-    pkg = (package_dir if package_dir is not None else Path(__file__).resolve().parent).resolve()
+    # Resolve only our own location: a path passed in is taken as written (on macOS /home is a
+    # symlink to /System/Volumes/Data/home, which would change the PREFIX reinstall uses).
+    pkg = package_dir if package_dir is not None else Path(__file__).resolve().parent
     # Layout created by install.sh: <PREFIX>/lib/agy-at-home/agy_at_home
     if pkg.parent.name == "agy-at-home" and pkg.parent.parent.name == "lib":
         prefix = pkg.parent.parent.parent
