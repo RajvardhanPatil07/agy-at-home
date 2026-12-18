@@ -1,10 +1,12 @@
 """AGY at Home server: full access to your PC over MCP, for web chat apps (Gemini, ChatGPT, Claude.ai, ...).
 
-ACCESS=full: whole filesystem, unsandboxed shell with network, background processes via systemd-run.
+ACCESS=full: whole filesystem, shell with network, background processes via systemd-run (Linux) or
+detached sessions (macOS); the server's own files and startup files are protected.
 Otherwise (sandboxed folder mode):
 - File tools only touch paths inside WORKSPACE (realpath-checked, symlink escapes rejected).
-- run_command executes inside a bubblewrap sandbox that can see only WORKSPACE (read-write),
-  read-only system dirs (/usr, /etc), a private /tmp, and a private home. No network by default.
+- run_command executes inside a sandbox that can see only WORKSPACE (read-write), read-only system
+  dirs, a private /tmp, and a private home. No network by default. Linux uses bubblewrap; macOS
+  uses Seatbelt (sandbox-exec, see seatbelt.py).
 - OAuth 2.1 with Dynamic Client Registration; the consent page asks for a passphrase.
 """
 
@@ -179,6 +181,11 @@ if IS_MACOS:
     READONLY += [d for d in ("/opt/homebrew", "/usr/local/Homebrew", "/usr/local/Cellar", "/usr/local/opt",
                              "/usr/local/bin", "/usr/local/lib", "/usr/local/Caskroom")
                  if os.path.isdir(d) and os.access(d, os.W_OK)]
+    # Output of start_background commands: readable, but only the server writes there.
+    BG_LOGS = os.path.join(HOME, "Library/Logs/agy-at-home-background")
+    if FULL:
+        os.makedirs(BG_LOGS, mode=0o755, exist_ok=True)
+    READONLY.append(BG_LOGS)
 READONLY += [os.path.expanduser(p) for p in os.environ.get("AGY_AT_HOME_READONLY", "").split(":") if p]
 # Default read-only paths you choose to give back (e.g. ~/.cargo/bin for `cargo install`), colon-separated.
 WRITABLE = [os.path.realpath(os.path.expanduser(p)) for p in os.environ.get("AGY_AT_HOME_WRITABLE", "").split(":") if p]
@@ -368,10 +375,13 @@ provider = Provider(STATE_DIR / "oauth.json")
 mcp = MCPServer(
     name="agy-at-home",
     instructions=(
-        f"You have full access to this Linux machine as user {os.environ.get('USER', 'the owner')}. "
+        f"You have full access to this {'Mac' if IS_MACOS else 'Linux machine'} as user "
+        f"{os.environ.get('USER', 'the owner')}. "
         f"Relative paths resolve against the home folder {HOME}. run_command runs bash with "
-        "network access; use its cwd argument. sudo, docker and systemctl are unavailable, and the "
-        "server's own folder and config are protected. Commands are killed at their timeout, so use "
+        "network access; use its cwd argument. "
+        + ("sudo, launchctl, osascript and open are unavailable" if IS_MACOS
+           else "sudo, docker and systemctl are unavailable")
+        + ", and the server's own folder and config are protected. Commands are killed at their timeout, so use "
         "start_background for servers, tunnels and other long-running processes, and stop_background "
         "to stop them. Prefer edit_file for small changes and read a file before editing it."
     ) if FULL else (
@@ -816,6 +826,105 @@ if FULL:
             raise ValueError("name may only contain letters, digits, '_', '.', '-'")
         return f"agy-at-home-bg-{name}"
 
+
+if FULL and IS_MACOS:
+    # No systemd-run: a background command is a child in its own session (so launchd doesn't stop
+    # it with the server), under the same Seatbelt profile as run_command. Its PID and start time
+    # are kept in STATE_DIR, which the model can't see; its output goes to BG_LOGS, which the model
+    # can read but not change (no symlink there can redirect what the server writes).
+    BG_STATE = STATE_DIR / "background"
+    BG_STATE.mkdir(mode=0o700, exist_ok=True)
+    BG_PROCS: dict[str, subprocess.Popen] = {}
+
+    def _start_time(pid: int) -> str:
+        try:
+            return subprocess.run([system_binary("ps"), "-o", "lstart=", "-p", str(pid)], capture_output=True,
+                                  text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def _bg_pid(name: str) -> int | None:
+        """PID of the background command `name` if it is still the process we started."""
+        proc = BG_PROCS.get(name)
+        if proc is not None and proc.poll() is not None:
+            BG_PROCS.pop(name, None)
+        try:
+            pid_s, started = (BG_STATE / f"{name}.pid").read_text().split("\n", 1)
+            pid = int(pid_s)
+        except (OSError, ValueError):
+            return None
+        if pid > 1 and started.strip() and _start_time(pid) == started.strip():
+            return pid
+        return None
+
+    def _bg_stop(name: str) -> bool:
+        pid = _bg_pid(name)
+        if pid is None:
+            return False
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return False
+        for _ in range(20):
+            time.sleep(0.25)
+            if _bg_pid(name) is None:
+                break
+        else:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        (BG_STATE / f"{name}.pid").unlink(missing_ok=True)
+        return True
+
+    def _bg_log(name: str) -> str:
+        return os.path.join(BG_LOGS, f"{_unit(name)}.log")
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True))
+    @safe
+    def start_background(name: str, command: str, cwd: str = ".") -> str:
+        """Start a long-running process (dev server, tunnel, watcher) that keeps running after this call.
+        Starting an existing name replaces it. Its output goes to
+        ~/Library/Logs/agy-at-home-background/agy-at-home-bg-<name>.log (read it with tail)."""
+        unit = _unit(name)
+        workdir = resolve(cwd)
+        if not os.path.isdir(workdir):
+            raise ValueError(f"cwd {workdir} is not a directory")
+        _bg_stop(name)
+        dfd = os.open(BG_LOGS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            try:
+                os.unlink(f"{unit}.log", dir_fd=dfd)
+            except FileNotFoundError:
+                pass
+            log_fd = os.open(f"{unit}.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                             0o644, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        try:
+            proc = subprocess.Popen(macos_full_argv(command), cwd=workdir, stdout=log_fd, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        finally:
+            os.close(log_fd)
+        BG_PROCS[name] = proc
+        (BG_STATE / f"{name}.pid").write_text(f"{proc.pid}\n{_start_time(proc.pid)}\n")
+        time.sleep(3)
+        state = "active" if _bg_pid(name) is not None else f"exited ({proc.poll()})"
+        try:
+            with open(_bg_log(name), "rb") as f:
+                log = f.read()[-MAX_OUTPUT:].decode("utf-8", errors="replace")
+        except OSError:
+            log = ""
+        return f"{unit}: {state}\nlog: {_bg_log(name)}\n--- first output ---\n{log}"
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False))
+    @safe
+    def stop_background(name: str) -> str:
+        """Stop a process started with start_background."""
+        unit = _unit(name)
+        return f"Stopped {unit}" if _bg_stop(name) else f"{unit} is not running"
+
+elif FULL:
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True))
     @safe
     def start_background(name: str, command: str, cwd: str = ".") -> str:
