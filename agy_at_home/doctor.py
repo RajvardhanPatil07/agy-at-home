@@ -111,7 +111,7 @@ def _is_tailscale_tunnel(url: str) -> bool:
 def _check_tailscale_tunnel(r: Report, url: str) -> None:
     if not _is_tailscale_tunnel(url):
         return
-    ts = shutil.which("tailscale")
+    ts = system.tailscale_binary()
     if not ts:
         r.line("fail", "Tailscale is not installed", "rerun: agy-at-home setup")
         return

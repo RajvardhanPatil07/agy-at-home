@@ -252,9 +252,24 @@ def pick_port(preferred: int = DEFAULT_PORT, *, max_port: int = MAX_PORT, unit: 
     raise RuntimeError(f"no free port between {start} and {max_port}")
 
 
+# The CLI inside the Tailscale app for macOS (Mac App Store and standalone builds). It is only on
+# PATH if the user installed the CLI integration from the app's settings.
+MAC_TAILSCALE_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+
+def tailscale_binary() -> str | None:
+    """The tailscale command: on PATH, or on macOS the CLI inside Tailscale.app."""
+    found = shutil.which("tailscale")
+    if found:
+        return found
+    if hostos.IS_MACOS and os.access(MAC_TAILSCALE_APP_CLI, os.X_OK):
+        return MAC_TAILSCALE_APP_CLI
+    return None
+
+
 def tailscale_serve_status(*, use_sudo: bool = False) -> str:
     """Raw `tailscale serve status --json` output, or "" if tailscale is missing/fails."""
-    ts = shutil.which("tailscale")
+    ts = tailscale_binary()
     if not ts:
         return ""
     cmd = [ts, "serve", "status", "--json"]

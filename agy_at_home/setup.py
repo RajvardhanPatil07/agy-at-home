@@ -1228,7 +1228,7 @@ def _describe_funnel_port(fp: system.FunnelPort) -> str:
 
 def _setup_tailscale(ctx: SetupContext, port: int) -> str | None:
     me = system.current_user()
-    ts = shutil.which("tailscale")
+    ts = system.tailscale_binary()
     ts_active = _tailscaled_active()
     # Only query operator up front if tailscaled is already running; otherwise wait until it starts.
     operator = _tailscale_operator(ts) if (ts and ts_active) else ""
@@ -1302,7 +1302,7 @@ def _setup_tailscale(ctx: SetupContext, port: int) -> str | None:
                                         stdin=subprocess.DEVNULL if ctx.agent else None).returncode
             if rc != 0:
                 raise RuntimeError(f"Tailscale install failed (exit {rc})")
-            ts = shutil.which("tailscale")
+            ts = system.tailscale_binary()
             if not ts:
                 raise RuntimeError("tailscale binary not found after installation")
         if not ts_active:
@@ -1643,7 +1643,7 @@ def check_public_url(ctx: SetupContext) -> tuple[bool, str]:
         if not cfg or not Path(cfg).is_file():
             return False, f"cloudflared config missing: {cfg}"
     elif tunnel_type == "tailscale":
-        ts = shutil.which("tailscale")
+        ts = system.tailscale_binary()
         if not ts:
             return False, "tailscale is not installed"
         backend, dns = _tailscale_raw_status(ts)
@@ -2007,7 +2007,7 @@ def run_server(ctx: SetupContext) -> None:
             raise RuntimeError("local server health check failed")
 
         if ctx.answers.get("tunnel_type") == "tailscale":
-            ts = shutil.which("tailscale")
+            ts = system.tailscale_binary()
             if ts:
                 ensure_tailscale_running(ts, ctx=ctx)
 
@@ -2021,7 +2021,7 @@ def run_server(ctx: SetupContext) -> None:
                 ok_line(f"Public URL healthy ({pub_health})")
                 break
             if ctx.answers.get("tunnel_type") == "tailscale" and not ts_retried:
-                ts = shutil.which("tailscale")
+                ts = system.tailscale_binary()
                 if ts:
                     backend, _ = _tailscale_raw_status(ts)
                     if backend != "Running":

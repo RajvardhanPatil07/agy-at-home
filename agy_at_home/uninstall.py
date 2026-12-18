@@ -178,11 +178,17 @@ def _unit_loaded(unit: str) -> bool:
     return props.get("LoadState") == "loaded" or props.get("ActiveState") not in ("", "inactive", None)
 
 
+def _tailscale_cmd() -> str | None:
+    """`tailscale` when it is on PATH, else the macOS app's CLI (system.tailscale_binary())."""
+    return "tailscale" if shutil.which("tailscale") else system.tailscale_binary()
+
+
 def _tailscale_dns() -> str:
-    if not shutil.which("tailscale"):
+    ts = _tailscale_cmd()
+    if not ts:
         return ""
     try:
-        r = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run([ts, "status", "--json"], capture_output=True, text=True, timeout=5)
         if r.returncode != 0:
             return ""
         data = json.loads(r.stdout)
@@ -465,7 +471,7 @@ def execute_plan(plan: UninstallPlan) -> int:
 
     # 2. Tailscale Funnel (non-shared, proven ports only; never funnel reset)
     for hp in plan.funnel_ports_disable:
-        cmd = ["tailscale", "funnel", f"--https={hp}", "off"]
+        cmd = [_tailscale_cmd() or "tailscale", "funnel", f"--https={hp}", "off"]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
             out = (r.stdout or "") + (r.stderr or "")

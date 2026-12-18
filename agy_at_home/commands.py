@@ -143,7 +143,7 @@ def _tunnel_info() -> dict[str, Any]:
     }
 
     if t_type == "tailscale":
-        ts = shutil.which("tailscale")
+        ts = system.tailscale_binary()
         if not ts:
             info["state"] = "tailscale not installed"
             info["funnel_present"] = False
@@ -861,7 +861,7 @@ def cmd_tunnel(argv: list[str]) -> int:
         info = _tunnel_info()
         t_type = info["type"]
         if t_type == "tailscale":
-            ts = shutil.which("tailscale")
+            ts = system.tailscale_binary()
             if not ts:
                 print("agy-at-home tunnel up: tailscale is not installed", file=sys.stderr)
                 return 1

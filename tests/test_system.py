@@ -218,6 +218,19 @@ class PortHelpersTest(unittest.TestCase):
         )
 
 
+class TailscaleBinaryTest(unittest.TestCase):
+    def test_path_first_then_the_macos_app(self):
+        with mock.patch("shutil.which", return_value="/usr/bin/tailscale"):
+            self.assertEqual(system.tailscale_binary(), "/usr/bin/tailscale")
+        with mock.patch("shutil.which", return_value=None), \
+             mock.patch.object(system.hostos, "IS_MACOS", True), \
+             mock.patch.object(system.os, "access", return_value=True):
+            self.assertEqual(system.tailscale_binary(), "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+        with mock.patch("shutil.which", return_value=None), \
+             mock.patch.object(system.hostos, "IS_MACOS", False):
+            self.assertIsNone(system.tailscale_binary())
+
+
 class FunnelHelpersTest(unittest.TestCase):
     SAMPLE_JSON = json.dumps({
         "TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}, "10000": {"TCPForward": "127.0.0.1:5432"}},
