@@ -79,6 +79,30 @@ if [ "$MODE" != "full" ] && [ ! -d "$MODE" ]; then
   exit 1
 fi
 
+# macOS privacy protection (TCC) blocks background services from folders such as ~/Documents
+# and ~/Desktop without asking, so a server installed from one can't even start.
+tcc_protected() {
+  [ "$(uname -s)" = Darwin ] || return 1
+  local p lower_p lower_h d
+  p="$(cd "$1" 2>/dev/null && pwd -P || printf '%s' "$1")"
+  lower_p="$(printf '%s/' "$p" | tr '[:upper:]' '[:lower:]')"
+  lower_h="$(cd "$HOME" && pwd -P | tr '[:upper:]' '[:lower:]')"
+  for d in Desktop Documents Downloads Pictures Movies Music "Library/Mobile Documents" Library/CloudStorage; do
+    case "$lower_p" in
+      "$lower_h/$(printf '%s' "$d" | tr '[:upper:]' '[:lower:]')/"*) return 0 ;;
+    esac
+  done
+  case "$lower_p" in /volumes/*) return 0 ;; esac
+  return 1
+}
+if tcc_protected "$DIR"; then
+  echo "error: $DIR is in a folder macOS keeps from background services (Desktop, Documents, Downloads," >&2
+  echo "iCloud Drive, ...), so the server could not start from there. Move the clone, for example:" >&2
+  echo "  mv \"$(dirname "$DIR")\" ~/agy-at-home && ~/agy-at-home/install.sh" >&2
+  exit 1
+fi
+
+
 OS="$(uname -s)"
 command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/getting-started/installation/"; exit 1; }
 if [ "$OS" = Darwin ]; then
@@ -98,6 +122,18 @@ if [ -n "$NGROK_DOMAIN" ]; then
 fi
 
 uv sync
+
+if [ "$OS" = Darwin ]; then
+  PY_REAL="$(realpath .venv/bin/python 2>/dev/null || echo "$DIR/.venv/bin/python")"
+  if [ "$MODE" = full ]; then
+    echo "Note: macOS keeps the server (and the model's commands) out of Desktop, Documents, Downloads and"
+    echo "iCloud Drive. To let the model work there: System Settings > Privacy & Security > Full Disk Access,"
+    echo "add $PY_REAL, then: agy-at-home server restart"
+  elif tcc_protected "$MODE"; then
+    echo "warning: macOS keeps background services out of $MODE until you allow it:" >&2
+    echo "  System Settings > Privacy & Security > Full Disk Access: add $PY_REAL" >&2
+  fi
+fi
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/agy-at-home"
 if [ "$OS" = Darwin ]; then
@@ -433,6 +469,10 @@ done
 
 echo
 if [ "$OS" = Darwin ]; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do   # bootstrap returns before the process has started
+    launchctl print "$DOMAIN/agy-at-home-server" 2>/dev/null | grep -q '^	state = running$' && break
+    sleep 1
+  done
   if launchctl print "$DOMAIN/agy-at-home-server" 2>/dev/null | grep -q '^	state = running$'; then
     echo "service: active (launchd agent agy-at-home-server, log $LOGS/agy-at-home-server.log)"
   else
