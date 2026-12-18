@@ -539,6 +539,7 @@ class DoctorChangesTest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "--task --window\n", "")
 
         with (
+            mock.patch.object(doctor.services, "BACKEND", "systemd"),
             mock.patch("os.geteuid", return_value=euid),
             mock.patch.object(config, "server_install", return_value=fake_info),
             mock.patch.object(doctor, "_get", side_effect=fake_get),
@@ -576,7 +577,7 @@ class DoctorChangesTest(unittest.TestCase):
         rc, text, m_ours = self._run_doctor(euid=1000, health_code=200, port_is_ours=False, unit_found=False)
         self.assertEqual(rc, 0)
         m_ours.assert_not_called()
-        self.assertIn("could not verify unit ownership without systemd", text)
+        self.assertIn("could not verify unit ownership without its service", text)
         self.assertNotIn("another program answers", text)
 
     def test_doctor_no_double_service_suffix(self):

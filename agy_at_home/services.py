@@ -35,6 +35,13 @@ def systemd_name(unit: str) -> str:
     return unit if unit.endswith(".service") else f"{unit}.service"
 
 
+def display_name(unit: str) -> str:
+    """How to name the unit to the user: agy-at-home-server.service, or the agy-at-home-server agent."""
+    if BACKEND == "launchd":
+        return f"launchd agent {label(unit)}"
+    return systemd_name(unit)
+
+
 def _run(cmd: list[str], timeout: float = 15) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
