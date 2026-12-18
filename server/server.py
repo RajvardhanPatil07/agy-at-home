@@ -11,6 +11,7 @@ Otherwise (sandboxed folder mode):
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import functools
 import html
 import json
@@ -21,8 +22,10 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
@@ -101,11 +104,24 @@ if not PASSPHRASE_FILE.exists():
     PASSPHRASE_FILE.chmod(0o600)
 PASSPHRASE = PASSPHRASE_FILE.read_text().strip()
 
+IS_MACOS = sys.platform == "darwin"
+
+
 # ------------------------------------------------ protection of the server itself (full mode)
 # The model must not be able to change its own server, credentials or anything that later runs
 # outside the sandbox. HIDDEN: invisible to commands and file tools. READONLY: visible, not writable.
+def _path_key(path: str) -> str:
+    """How the file system compares names. macOS volumes are case- and normalization-insensitive
+    by default, so ~/.CONFIG/agy-at-home names the same folder as ~/.config/agy-at-home; compare
+    such paths folded, or a protected folder could be reached under another spelling."""
+    if IS_MACOS:
+        return unicodedata.normalize("NFC", path).casefold()
+    return path
+
+
 def _under(path: str, roots: list[str]) -> bool:
-    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+    p = _path_key(path)
+    return any(p == (r := _path_key(root)) or p.startswith(r.rstrip("/") + "/") for root in roots)
 
 
 UID = os.getuid()
@@ -445,7 +461,7 @@ def check(full: str, path: str, write: bool = False) -> str:
             raise ValueError(f"'{path}' is protected and not accessible")
         if write and _under(full, READONLY):
             raise ValueError(f"'{path}' is protected and read-only")
-    elif full != ROOT and not full.startswith(ROOT + os.sep):
+    elif not _under(full, [ROOT]):
         raise ValueError(f"'{path}' is outside the workspace")
     return full
 
@@ -474,6 +490,9 @@ def resolve(path: str, write: bool = False) -> str:
 
 
 def _fd_path(fd: int) -> str:
+    """The path of what fd actually opened (symlinks resolved): /proc/self/fd on Linux, F_GETPATH on macOS."""
+    if IS_MACOS:
+        return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
     return os.readlink(f"/proc/self/fd/{fd}")
 
 
@@ -485,7 +504,7 @@ def open_checked(full: str, flags: int) -> int:
     parent, name = os.path.split(full)
     dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        if _fd_path(dfd) != parent:
+        if _path_key(_fd_path(dfd)) != _path_key(parent):
             raise ValueError(f"'{shown(full)}' changed while it was being opened; try again")
         fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o666, dir_fd=dfd)
     finally:
