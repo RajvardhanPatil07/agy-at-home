@@ -6,6 +6,7 @@ Run: python3 -m unittest tests.test_setup -v
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,7 @@ def tearDownModule():
 class SetupTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="agy-setup-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.xdg_config = self.home / ".config"
         self.xdg_state = self.home / ".local" / "state"
@@ -1197,6 +1199,7 @@ class SmallFixesTest(unittest.TestCase):
 class TailscaleAndAgentModeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="agy-ts-agent-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.xdg_config = self.home / ".config"
         self.xdg_state = self.home / ".local" / "state"
